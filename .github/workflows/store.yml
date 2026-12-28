@@ -5,12 +5,19 @@ on:
     branches: [ main ]
     paths: [ "store/**", ".github/workflows/store.yml" ]
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run one part
+        type: choice
+        options: [ all, ipa, test ]
+        default: all
 
 permissions:
   contents: read
 
 jobs:
   ipa:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'ipa' }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -41,6 +48,7 @@ jobs:
           path: store/ios/PulseStore-unsigned.ipa
 
   test:
+    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'test' }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
