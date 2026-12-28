@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage("wifiOnly") private var wifiOnly = true
     @AppStorage("notify") private var notify = false
     @AppStorage("keepSigned") private var keepSigned = false
+    @AppStorage("betas") private var betas = false
     @AppStorage("pulseID") private var pulseID = Signer.pulseID
     @AppStorage("theme") private var theme = "system"
     @AppStorage("accent") private var accent = Brand.palette[0]
@@ -20,7 +21,7 @@ struct SettingsView: View {
 
     private var storeState: String {
         let have = Catalog.storeVersion ?? ""
-        guard let new = catalog.latest(.store), Release.isNewer(new.version, than: have) else { return have }
+        guard let new = catalog.latest(.store), Release.isNewer(new.version, than: have) else { return Release.title(have) }
         return "Вышла \(new.version)"
     }
 
@@ -39,6 +40,10 @@ struct SettingsView: View {
                 if !ok { notify = false }
             }
         }
+        Panel(title: "Для смелых") {
+            SwitchRow(icon: "testtube.2", title: "Бета-версии", note: "Новое раньше всех, но проверено не до конца", isOn: $betas)
+        }
+        Text("Беты сами не скачиваются и не ставятся, уведомлений о них нет.").font(.footnote).foregroundColor(.quiet).padding(.horizontal, 6)
         Panel(title: "Подпись") {
             Button { tab = .certificates } label: { Row(icon: "key", title: "Сертификат") { Next(value: vault.active?.state.title ?? "Нет") } }
             Button { panel = .appID } label: { Row(icon: "tag", title: "ID приложения", note: pulseID) { Next() } }
@@ -71,7 +76,7 @@ struct SettingsView: View {
             Button { panel = .help } label: { Row(icon: "questionmark.circle", title: "Если Pulse не открывается") { Next() } }
         }.buttonStyle(.plain)
         VStack(spacing: 4) {
-            Text("Pulse Store \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+            Text("Pulse Store \(Release.title(Catalog.storeVersion ?? ""))")
             Text("Подпись: zsign (MIT) и OpenSSL (Apache 2.0)")
         }.font(.footnote).foregroundColor(.quiet)
     }

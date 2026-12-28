@@ -32,10 +32,45 @@ struct Release: Equatable, Identifiable {
     let file: URL
     let size: Int
     let sha256: String?
+    var beta = false
     var id: String { version }
+    /// "7.0.0-beta.2" is shown as "7.0.0, бета 2"
+    var title: String { Self.title(version) }
+    static func title(_ version: String) -> String {
+        let parts = split(version)
+        guard let mark = parts.mark else { return version }
+        let number = mark.filter(\.isNumber)
+        return parts.core + ", бета" + (number.isEmpty ? "" : " " + number)
+    }
+    private static func split(_ version: String) -> (core: String, mark: String?) {
+        let parts = version.split(separator: "-", maxSplits: 1).map(String.init)
+        return (parts.first ?? version, parts.count > 1 ? parts[1] : nil)
+    }
+    static func core(_ version: String) -> String { split(version).core }
+
+    /// What the author wrote under "Ещё не проверено" in the notes, apart from the rest
+    var parts: (news: [String], untested: [String]) {
+        var news: [String] = [], untested: [String] = [], second = false
+        for line in notes.components(separatedBy: .newlines).map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.isEmpty {
+            if line.hasPrefix("#") {
+                second = line.lowercased().contains("не проверено")
+                if second || line.lowercased().contains("что нового") { continue }
+            }
+            if second { untested.append(line) } else { news.append(line) }
+        }
+        return (news, untested)
+    }
     var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 
-    static func isNewer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
+    /// 7.0.0-beta.1 < 7.0.0-beta.2 < 7.0.0
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let a = split(a), b = split(b)
+        let order = a.core.compare(b.core, options: .numeric)
+        if order != .orderedSame { return order == .orderedDescending }
+        guard let new = a.mark else { return b.mark != nil }
+        guard let old = b.mark else { return false }
+        return new.compare(old, options: .numeric) == .orderedDescending
+    }
 
     static func parse(_ data: Data) -> [Release] {
         struct Item: Decodable {
@@ -44,14 +79,14 @@ struct Release: Equatable, Identifiable {
         }
         let items = (try? JSONDecoder().decode([Item].self, from: data)) ?? []
         return items.compactMap { item in
-            guard !item.draft, !item.prerelease, let ipa = item.assets.first(where: { $0.name.lowercased().hasSuffix(".ipa") }),
+            guard !item.draft, let ipa = item.assets.first(where: { $0.name.lowercased().hasSuffix(".ipa") }),
                   ipa.browser_download_url.scheme == "https" else { return nil }
             let tag = item.tag_name
             // The store used to be tagged store-v1.0.1
             let start = tag.hasPrefix("store-v") ? "store-v" : "v"
             let digest = ipa.digest.flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil }
             return Release(version: tag.hasPrefix(start) ? String(tag.dropFirst(start.count)) : tag, notes: item.body ?? "",
-                           file: ipa.browser_download_url, size: ipa.size, sha256: digest)
+                           file: ipa.browser_download_url, size: ipa.size, sha256: digest, beta: item.prerelease)
         }.sorted { isNewer($0.version, than: $1.version) }
     }
 }
@@ -80,11 +115,38 @@ final class Catalog: ObservableObject {
         for source in sources + [.store] {
             if let data = UserDefaults.standard.data(forKey: "releases." + source.id) { releases[source.id] = Release.parse(data) }
         }
+        #if DEBUG
+        // Screenshots in the automatic build
+        if UserDefaults.standard.bool(forKey: "shotBeta") { demo() }
+        #endif
     }
 
-    func latest(_ source: Source) -> Release? { releases[source.id]?.first }
+    func latest(_ source: Source) -> Release? { releases[source.id]?.first { !$0.beta } }
+    /// Only when betas are switched on, and only while there is no finished version that is newer
+    func beta(_ source: Source) -> Release? {
+        guard UserDefaults.standard.bool(forKey: "betas"), let beta = releases[source.id]?.first(where: \.beta) else { return nil }
+        if let ready = latest(source), !Release.isNewer(beta.version, than: ready.version) { return nil }
+        return beta
+    }
+    func older(_ source: Source) -> [Release] {
+        let betas = UserDefaults.standard.bool(forKey: "betas"), now = [latest(source)?.version, beta(source)?.version]
+        return (releases[source.id] ?? []).filter { (betas || !$0.beta) && !now.contains($0.version) }
+    }
+
+    #if DEBUG
+    private func demo() {
+        let file = URL(string: "https://example.com/Pulse.ipa")!
+        releases[Source.pulse.id] = [
+            Release(version: "7.0.0-beta.1", notes: "- Звонки\n- Группы\n- Бейджики\n\n## Ещё не проверено\n- Звук звонка на настоящих телефонах", file: file, size: 24_000_000, sha256: nil, beta: true),
+            Release(version: "6.2.0", notes: "- Видеокружки\n- Стикеры", file: file, size: 9_000_000, sha256: nil),
+        ]
+    }
+    #endif
 
     func refresh() async {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "shotBeta") { return }
+        #endif
         for source in sources + [.store] { try? await load(source) }
     }
 
@@ -181,7 +243,7 @@ final class Catalog: ObservableObject {
 
     // MARK: new versions
 
-    /// Runs on launch and when iOS wakes the store up
+    /// Runs on launch and when iOS wakes the store up. Betas are never fetched or announced here
     func lookForUpdates(notify: Bool) async {
         await refresh()
         let settings = UserDefaults.standard
@@ -202,5 +264,10 @@ final class Catalog: ObservableObject {
         }
     }
 
-    static var storeVersion: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
+    /// iOS only knows "2.1.0", so a beta of the store is remembered by the store itself
+    static var storeVersion: String? {
+        let own = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        guard let put = UserDefaults.standard.string(forKey: "installed." + Source.store.id), Release.core(put) == own else { return own }
+        return put
+    }
 }

@@ -28,7 +28,11 @@ struct AppsView: View {
     @Environment(\.openURL) private var openURL
     @State private var allNotes = false
     @State private var warnTeam = false
+    @State private var askBeta = false
+    @State private var wanted: Release?
+    @AppStorage("betas") private var betas = false
 
+    private var beta: Release? { betas ? catalog.beta(source) : nil }
     private var release: Release? { catalog.latest(source) }
     private var installed: String? { installer.installedVersion(source) }
 
@@ -53,10 +57,11 @@ struct AppsView: View {
             } message: {
                 Text("Этот сертификат от другой команды разработчика. iPhone не обновит \(source.title), пока ты не удалишь старую версию вместе с данными.")
             }
+        if let beta { betaCard(beta) }
         if let release, !release.notes.isEmpty { notes(release) }
         if source.isPulse {
             Panel(title: "Ещё") {
-                let older = max(0, (catalog.releases[source.id]?.count ?? 0) - 1)
+                let older = catalog.older(source).count
                 if older > 0 {
                     Button { panel = .versions } label: { Row(icon: "clock.arrow.circlepath", title: "Прошлые версии") { Next(value: "\(older)") } }
                 }
@@ -79,11 +84,13 @@ struct AppsView: View {
     private var versionLine: String {
         guard let release else { return catalog.failed.contains(source.id) ? "Не получилось узнать версию" : "Узнаём версию…" }
         guard let installed else { return "Версия \(release.version), \(release.sizeText)" }
-        return Release.isNewer(release.version, than: installed) ? "Стоит \(installed), вышла \(release.version)" : "Стоит последняя версия, \(installed)"
+        let have = Release.title(installed)
+        if Release.isNewer(release.version, than: installed) { return "Стоит \(have). Вышла \(release.version)" }
+        return installed == release.version ? "Стоит последняя версия, \(have)" : "Стоит \(have)"
     }
 
     @ViewBuilder private var button: some View {
-        if installer.target == source.id, let phase = installer.phase {
+        if installer.target == source.id, !installer.installingBeta, let phase = installer.phase {
             InstallProgress(phase: phase)
             if source.isStore { Text("В конце Pulse Store закроется сам. Потом открой его снова.").font(.footnote).foregroundColor(.quiet).multilineTextAlignment(.center) }
         } else if vault.active?.usable != true {
@@ -93,9 +100,9 @@ struct AppsView: View {
                 if source.isPulse {
                     BigButton(title: "Открыть", soft: true) { openURL(URL(string: Signer.pulseScheme + "://")!) }
                 }
-                BigButton(title: "Установить ещё раз", soft: true, action: tap)
+                if installed == release.version { BigButton(title: "Установить ещё раз", soft: true) { tap(release) } }
             } else {
-                BigButton(title: installed == nil ? "Установить" : "Обновить до \(release.version)", action: tap)
+                BigButton(title: installed == nil ? "Установить" : "Обновить до \(release.version)") { tap(release) }
             }
         } else {
             BigButton(title: catalog.failed.contains(source.id) ? "Попробовать ещё раз" : "Загружаем…") {
@@ -104,11 +111,58 @@ struct AppsView: View {
         }
     }
 
-    private func tap() {
+    private func betaCard(_ beta: Release) -> some View {
+        let parts = beta.parts
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Text("\(source.title) \(Release.core(beta.version))").font(.title3.weight(.semibold))
+                Text(beta.title.components(separatedBy: ", ").last?.capitalized ?? "Бета").font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 4).background(Color.caution.opacity(0.22), in: Capsule())
+                Spacer(minLength: 0)
+            }
+            if !parts.news.isEmpty { points("Что нового", parts.news) }
+            points("Ещё не проверено", parts.untested.isEmpty ? ["Автор не написал, что именно"] : parts.untested)
+            if installer.target == source.id, installer.installingBeta, let phase = installer.phase {
+                InstallProgress(phase: phase)
+            } else if installed == beta.version {
+                Text("Эта бета сейчас стоит на телефоне").font(.subheadline).foregroundColor(.quiet)
+            } else {
+                BigButton(title: "Попробовать бету", soft: true) { askBeta = true }
+                    .disabled(vault.active?.usable != true || installer.phase != nil)
+            }
+        }
+        .padding(18)
+        .background(Color.caution.opacity(0.1), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .sheet(isPresented: $askBeta) {
+            Sheet(title: "Поставить бету?", note: "\(source.title) \(beta.title) собран, но прошёл не все проверки. Что-то может работать не так.") {
+                Panel {
+                    Row(icon: "arrow.triangle.2.circlepath", title: "Встанет поверх обычной версии", note: "Данные на телефоне сохранятся")
+                    Row(icon: "trash", title: "Назад просто так не вернуться", note: "Придётся удалить \(source.title) вместе с данными на телефоне")
+                }
+                BigButton(title: "Поставить бету") { askBeta = false; tap(beta) }
+                BigButton(title: "Не надо", soft: true) { askBeta = false }
+            }
+        }
+    }
+
+    private func points(_ title: String, _ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundColor(.quiet).accessibilityAddTraits(.isHeader)
+            ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("•").accessibilityHidden(true)
+                    Text(line.trimmingCharacters(in: CharacterSet(charactersIn: "-*# ")))
+                }
+            }
+        }
+    }
+
+    private func tap(_ release: Release) {
+        wanted = release
         if let certificate = vault.active, installer.teamChanged(source, certificate) { warnTeam = true } else { start() }
     }
     private func start() {
-        if let release { installer.install(source, release, catalog: catalog, vault: vault) }
+        if let release = wanted { installer.install(source, release, catalog: catalog, vault: vault) }
     }
 
     private func notes(_ release: Release) -> some View {
@@ -160,12 +214,12 @@ struct VersionsView: View {
     var body: some View {
         Sheet(title: "Прошлые версии", note: "Чтобы вернуться назад, Pulse сначала придётся удалить, и чаты на телефоне пропадут.") {
             Panel {
-                ForEach((catalog.releases[source.id] ?? []).dropFirst()) { release in
+                ForEach(catalog.older(source)) { release in
                     Button {
                         installer.install(source, release, catalog: catalog, vault: vault)
                         dismiss()
                     } label: {
-                        Row(icon: "tag", title: "\(source.title) \(release.version)", note: release.sizeText) { Text("Установить").foregroundColor(brand.text) }
+                        Row(icon: "tag", title: "\(source.title) \(release.title)", note: release.beta ? "Не проверена до конца, " + release.sizeText : release.sizeText) { Text("Установить").foregroundColor(brand.text) }
                     }.disabled(vault.active?.usable != true || installer.phase != nil)
                 }
             }.buttonStyle(.plain)

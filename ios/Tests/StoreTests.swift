@@ -37,13 +37,46 @@ final class StoreTests: XCTestCase {
         let json = """
         [{"tag_name":"v6.0.0","draft":false,"prerelease":false,"body":"a","assets":[{"name":"a.apk","size":1,"browser_download_url":"https://x.y/a.apk"},{"name":"P.ipa","size":5,"digest":"sha256:ab","browser_download_url":"https://x.y/P.ipa"}]},
          {"tag_name":"v6.10.0","draft":false,"prerelease":false,"body":null,"assets":[{"name":"P.ipa","size":5,"digest":null,"browser_download_url":"https://x.y/P.ipa"}]},
-         {"tag_name":"v7.0.0","draft":false,"prerelease":true,"body":null,"assets":[]}]
+         {"tag_name":"v7.0.0","draft":false,"prerelease":true,"body":null,"assets":[]},
+         {"tag_name":"v7.0.0-beta.2","draft":false,"prerelease":true,"body":"- Звонки\\n## Ещё не проверено\\n- Звук","assets":[{"name":"P.ipa","size":5,"digest":null,"browser_download_url":"https://x.y/P.ipa"}]}]
         """
-        XCTAssertEqual(Release.parse(Data(json.utf8)).map(\.version), ["6.10.0", "6.0.0"])
+        let all = Release.parse(Data(json.utf8))
+        XCTAssertEqual(all.map(\.version), ["7.0.0-beta.2", "6.10.0", "6.0.0"])
+        XCTAssertEqual(all.map(\.beta), [true, false, false])
+        XCTAssertEqual(all[0].title, "7.0.0, бета 2")
+        XCTAssertEqual(all[0].parts.news, ["- Звонки"]); XCTAssertEqual(all[0].parts.untested, ["- Звук"])
+        XCTAssertTrue(Release.isNewer("7.0.0", than: "7.0.0-beta.2")); XCTAssertFalse(Release.isNewer("7.0.0-beta.2", than: "7.0.0"))
+        XCTAssertTrue(Release.isNewer("7.0.0-beta.10", than: "7.0.0-beta.2")); XCTAssertTrue(Release.isNewer("7.0.0-beta.1", than: "6.10.0"))
         let mixed = json.replacingOccurrences(of: "v6.0.0", with: "store-v1.1.0")
-        XCTAssertEqual(Release.parse(Data(mixed.utf8)).map(\.version), ["6.10.0", "1.1.0"])
+        XCTAssertEqual(Release.parse(Data(mixed.utf8)).filter { !$0.beta }.map(\.version), ["6.10.0", "1.1.0"])
         XCTAssertEqual(Source.parse(" https://github.com/a/b-c/releases ")?.repo, "a/b-c")
         XCTAssertNil(Source.parse("https://github.com/a/..")); XCTAssertNil(Source.parse("hello"))
+    }
+
+    /// Betas stay hidden until the person switches them on, and a beta of the store is replaced by its finished version
+    @MainActor func testBetas() {
+        let settings = UserDefaults.standard, own = "installed." + Source.store.id
+        settings.set(true, forKey: "shotBeta")
+        defer { ["shotBeta", "betas", own].forEach(settings.removeObject) }
+        let catalog = Catalog()
+        settings.set(false, forKey: "betas")
+        XCTAssertNil(catalog.beta(.pulse)); XCTAssertEqual(catalog.latest(.pulse)?.version, "6.2.0"); XCTAssertTrue(catalog.older(.pulse).isEmpty)
+        settings.set(true, forKey: "betas")
+        XCTAssertEqual(catalog.beta(.pulse)?.version, "7.0.0-beta.1"); XCTAssertEqual(catalog.latest(.pulse)?.version, "6.2.0")
+        let now = Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String
+        settings.set(now + "-beta.1", forKey: own)
+        XCTAssertTrue(Release.isNewer(now, than: Catalog.storeVersion!))
+        settings.set("0.9.0", forKey: own)
+        XCTAssertEqual(Catalog.storeVersion, now)
+    }
+
+    /// The store signs a new version of itself only under its own ID
+    func testSelfUpdate() throws {
+        let folder = FileManager.default.temporaryDirectory
+        let ipa = folder.appendingPathComponent("store.ipa"), out = folder.appendingPathComponent("out/store-signed.ipa")
+        try fixture("Store.ipa").write(to: ipa)
+        let app = try Signer.sign(ipa: ipa, certificate: certificate(), wantedID: nil, output: out, replacingStore: true)
+        XCTAssertEqual(app.bundleID, Bundle.main.bundleIdentifier); XCTAssertEqual(app.version, "1.1.0")
     }
 
     /// Signs the released Pulse and hands it over the way iOS would fetch it

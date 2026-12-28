@@ -120,6 +120,7 @@ final class Installer: ObservableObject {
 
     @Published private(set) var phase: Phase?
     @Published private(set) var target: String?
+    @Published private(set) var installingBeta = false
     @Published var problem: String?
     @Published private(set) var pulseInstalled = false
 
@@ -158,6 +159,8 @@ final class Installer: ObservableObject {
     }
 
     func install(_ source: Source, _ release: Release, catalog: Catalog, vault: Vault) {
+        guard phase == nil else { return }
+        installingBeta = release.beta
         var signedID: String?
         run(source.id, vault: vault) { certificate in
             if source.isPulse { self.keepOldID(certificate) }
@@ -314,6 +317,7 @@ final class Installer: ObservableObject {
         onDone = nil
         phase = nil
         target = nil
+        installingBeta = false
         if background != .invalid {
             UIApplication.shared.endBackgroundTask(background)
             background = .invalid

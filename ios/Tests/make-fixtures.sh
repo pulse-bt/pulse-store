@@ -34,3 +34,4 @@ profile '*' wildcard.mobileprovision
 profile 'com.pulsebt.ios' explicit.mobileprovision
 rm -f leaf.csr ext p.plist *.key ca.srl
 curl -fsSL -o Pulse.ipa https://github.com/pulse-bt/pulse/releases/download/v6.0.0/Pulse-unsigned.ipa
+curl -fsSL -o Store.ipa https://github.com/pulse-bt/pulse-store/releases/download/v1.1.0/PulseStore-unsigned.ipa
