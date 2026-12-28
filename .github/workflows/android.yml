@@ -35,12 +35,16 @@ jobs:
           sleep 10; kill -0 $! || { cat emulator.log; exit 1; }
           timeout 240 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
       - name: Test
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           A="$ANDROID_HOME/platform-tools/adb"; O=android/app/build/outputs/apk
           "$A" install -r "$O/debug/app-debug.apk"; "$A" install -r "$O/androidTest/debug/app-debug-androidTest.apk"
+          gh api "repos/pulse-bt/pulse/releases?per_page=20" > releases.json; "$A" push releases.json /data/local/tmp/releases.json
+          curl -s https://api.github.com/rate_limit | jq -c .resources.core
           timeout 600 "$A" shell am instrument -w com.pulsebt.store.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
           mkdir shots; "$A" pull /sdcard/Download shots || true
-          "$A" logcat -d -b crash,main | grep -E "AndroidRuntime|TestRunner" | tail -100 > logcat.txt || true
+          "$A" logcat -d -b crash,main | grep -E "AndroidRuntime|TestRunner|PulseStore" | tail -100 > logcat.txt || true
           grep -q "OK (2 tests)" result.txt
       - if: always()
         uses: actions/upload-artifact@v4

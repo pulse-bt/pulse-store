@@ -49,7 +49,14 @@ class StoreTest {
         screen.executeShellCommand("pm uninstall com.pulsebt.android")
         screen.executeShellCommand("appops set ${app.packageName} REQUEST_INSTALL_PACKAGES allow")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        assertNotNull(screen.wait(Until.findObject(By.text("Установить")), 60_000))
+        if (screen.wait(Until.hasObject(By.text("Установить")), 45_000) != true) {
+            shot("failed")
+            // Test machines share an address, and GitHub may refuse it. Only then the same list comes from the workflow
+            assertTrue("GitHub не ответил, и это не ограничение", Catalog.limited)
+            val list = screen.executeShellCommand("cat /data/local/tmp/releases.json")
+            main { Catalog.settings.edit().putString("releases." + Source.PULSE.id, list).commit(); Catalog.start(app) }
+            assertTrue(screen.wait(Until.hasObject(By.text("Установить")), 20_000) == true)
+        }
         shot("apps")
         tap("Установить")
         val allow = Pattern.compile("install|установить", Pattern.CASE_INSENSITIVE)

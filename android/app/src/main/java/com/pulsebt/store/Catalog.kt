@@ -143,28 +143,42 @@ object Catalog {
 
     suspend fun refresh() = (sources + Source.STORE).forEach { try { load(it) } catch (_: Exception) {} }
 
+    /** GitHub answers only so many questions an hour from one address; many phones can share it */
+    @Volatile var limited = false
+        private set
+
     suspend fun load(source: Source) {
         try {
-            val text = withContext(Dispatchers.IO) {
-                val call = URL("https://api.github.com/repos/${source.repo}/releases?per_page=20").openConnection() as HttpURLConnection
-                call.connectTimeout = 15_000
-                call.readTimeout = 15_000
-                call.setRequestProperty("Accept", "application/vnd.github+json")
-                call.setRequestProperty("User-Agent", "Pulse-Store")
-                try {
-                    if (call.responseCode == 404) throw Problem("Такого репозитория нет")
-                    if (call.responseCode != 200) throw Problem("GitHub не ответил, попробуй позже")
-                    call.inputStream.bufferedReader().readText()
-                } finally {
-                    call.disconnect()
-                }
-            }
+            val text = try { ask(source) } catch (e: java.io.IOException) { kotlinx.coroutines.delay(2_000); ask(source) }
+            limited = false
             releases[source.id] = Release.parse(text)
             failed.remove(source.id)
             settings.edit().putString("releases." + source.id, text).apply()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            android.util.Log.w("PulseStore", "${source.repo}: ${e.javaClass.simpleName} ${e.message}")
             failed[source.id] = true
             throw if (e is Problem) e else Problem("Нет связи с GitHub")
+        }
+    }
+
+    private suspend fun ask(source: Source): String = withContext(Dispatchers.IO) {
+        val call = URL("https://api.github.com/repos/${source.repo}/releases?per_page=20").openConnection() as HttpURLConnection
+        call.connectTimeout = 15_000
+        call.readTimeout = 15_000
+        call.setRequestProperty("Accept", "application/vnd.github+json")
+        call.setRequestProperty("User-Agent", "Pulse-Store")
+        try {
+            if (call.responseCode == 404) throw Problem("Такого репозитория нет")
+            if (call.responseCode == 403 || call.responseCode == 429) {
+                limited = true
+                throw Problem("GitHub просит подождать, попробуй через час")
+            }
+            if (call.responseCode != 200) throw Problem("GitHub не ответил (${call.responseCode}), попробуй позже")
+            call.inputStream.bufferedReader().readText()
+        } finally {
+            call.disconnect()
         }
     }
 

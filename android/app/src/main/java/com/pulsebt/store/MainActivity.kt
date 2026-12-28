@@ -157,7 +157,7 @@ private fun ColumnScope.AppPage(source: Source, onPanel: (Panels) -> Unit) {
         Text(if (source.isPulse) "Мессенджер для своих" else if (source.isStore) "Этот стор" else source.repo, color = soft.quiet, textAlign = TextAlign.Center)
         Text(
             when {
-                release == null -> if (installed != null) "Стоит ${Release.title(installed)}" else if (broken) "Не получилось узнать версию" else if (beta != null) "Пока только бета" else "Узнаём версию…"
+                release == null -> if (installed != null) "Стоит ${Release.title(installed)}" else if (broken) (if (Catalog.limited) "GitHub просит подождать, попробуй через час" else "Не получилось узнать версию") else if (beta != null) "Пока только бета" else "Узнаём версию…"
                 installed == null -> "Версия ${release.version}, ${release.sizeText}"
                 Release.isNewer(release.version, installed) -> "Стоит ${Release.title(installed)}. Вышла ${release.version}"
                 installed == release.version -> "Стоит последняя версия, $installed"
