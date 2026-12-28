@@ -50,7 +50,7 @@ data class Release(val version: String, val notes: String, val file: String, val
         val untested = mutableListOf<String>()
         var second = false
         notes.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
-            if (line.startsWith("#")) {
+            if (line.startsWith("#") || line.trim('*', ':', ' ').lowercase() in listOf("что нового", "ещё не проверено")) {
                 second = line.contains("не проверено", true)
                 if (second || line.contains("что нового", true)) return@forEach
             }

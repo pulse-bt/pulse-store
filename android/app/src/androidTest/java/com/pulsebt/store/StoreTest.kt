@@ -66,11 +66,12 @@ class StoreTest {
             Catalog.start(app)
         }
         tap("Настройки")
-        Thread.sleep(1_000)
+        assertTrue(screen.wait(Until.hasObject(By.text("Бета-версии")), 20_000) == true)
+        Thread.sleep(500)
         shot("settings")
         tap("Бета-версии")
         tap("Приложения")
-        Thread.sleep(1_000)
+        assertTrue(screen.wait(Until.hasObject(By.text("Попробовать бету")), 20_000) == true)
         shot("beta")
         main { Catalog.set("betas", false) }
         Thread.sleep(500)
