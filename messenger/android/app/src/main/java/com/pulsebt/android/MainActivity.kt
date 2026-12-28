@@ -120,7 +120,11 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
             }
             PulseTheme(dark) {
                 Box(Modifier.fillMaxSize().background(LocalSoft.current.paper)) {
-                    if (store.auth.isAuthenticated.value || store.auth.isOfflineGuest.value) {
+                    val signedIn = store.auth.isAuthenticated.value
+                    LaunchedEffect(signedIn) {
+                        if (signedIn) ConnectionService.start(applicationContext) else ConnectionService.stop(applicationContext)
+                    }
+                    if (signedIn || store.auth.isOfflineGuest.value) {
                         Root(theme) {
                             theme = it
                             prefs.edit().putString("theme", it).apply()

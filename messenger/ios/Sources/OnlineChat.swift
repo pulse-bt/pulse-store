@@ -41,7 +41,10 @@ extension MeshManager {
     }
 
     func setupOnlineRelay() {
-        onlineRelay.onConnected = { [weak self] in self?.resendUnsent() }
+        onlineRelay.onConnected = { [weak self] in
+            self?.resendUnsent()
+            PushManager.shared.start()
+        }
         onlineRelay.onMessageReceived = { [weak self] id, from, body in self?.receiveOnline(id: id, from: from, body: body) }
         onlineRelay.onDelivered = { [weak self] id in self?.raiseStatus(of: [id], to: .delivered) }
         onlineRelay.onUndelivered = { [weak self] id in self?.markUndelivered(id) }
@@ -134,7 +137,7 @@ extension MeshManager {
                 payload = self.seal(item.envelope, to: user)
             }
             guard let body = payload else { drop(); next(); return }
-            self.onlineRelay.sendMessage(id: id, toUsername: user, payload: body) { result in
+            self.onlineRelay.sendMessage(id: id, toUsername: user, payload: body, notify: msg != nil) { result in
                 switch result {
                 case .stored:
                     self.raiseStatus(of: [id], to: .sent)
@@ -289,6 +292,7 @@ extension MeshManager {
             return
         }
         if let i = rooms.firstIndex(where: { $0.id == msg.chatId }) { rooms[i].unread = (rooms[i].unread ?? 0) + 1 }
+        PushManager.clearPlaceholders()
         if !isMuted(from) {
             voiceAndNotify.sendLocalNotification(title: msg.senderName, body: msg.text, sound: soundEnabled)
         }

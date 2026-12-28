@@ -1,5 +1,7 @@
 package com.pulsebt.android
 
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.BatteryAlert
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -159,6 +161,20 @@ fun MyProfileScreen(store: ChatStore, theme: String, version: String, onTheme: (
             }
             CardRow("Звук уведомлений", Icons.Outlined.Notifications, onClick = { mesh.setSound(!mesh.soundEnabled.value) }) {
                 Switch(mesh.soundEnabled.value, { mesh.setSound(it) })
+            }
+            if (signedIn) {
+                val context = LocalContext.current
+                var stay by remember { mutableStateOf(ConnectionService.wanted(context)) }
+                var free by remember { mutableStateOf(ConnectionService.unrestricted(context)) }
+                val change = { on: Boolean ->
+                    stay = on
+                    ConnectionService.setWanted(context, on)
+                }
+                val battery = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { free = ConnectionService.unrestricted(context) }
+                CardRow("Сообщения в фоне", Icons.Outlined.Sync, onClick = { change(!stay) }) { Switch(stay, change) }
+                if (stay && !free) CardRow("Не ограничивать в фоне", Icons.Outlined.BatteryAlert, onClick = {
+                    try { battery.launch(ConnectionService.batteryIntent(context)) } catch (_: Exception) { battery.launch(ConnectionService.batteryList) }
+                })
             }
         }
         CardGroup { CardRow("Рядом, без интернета", Icons.Outlined.Bluetooth, onClick = onNearby) }

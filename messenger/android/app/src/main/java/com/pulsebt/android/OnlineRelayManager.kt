@@ -174,9 +174,9 @@ class OnlineRelayManager(private val token: () -> String?) {
         if (isConnected) socket?.send(JSONObject().put("type", "typing").put("to", to).toString())
     }
 
-    fun sendMessage(id: String, to: String, payload: String, done: (SendResult) -> Unit) {
+    fun sendMessage(id: String, to: String, payload: String, notify: Boolean, done: (SendResult) -> Unit) {
         val jwt = token() ?: return done(SendResult.OFFLINE)
-        val body = JSONObject().put("id", id).put("to", to).put("payload", payload).toString()
+        val body = JSONObject().put("id", id).put("to", to).put("payload", payload).put("notify", if (notify) 1 else 0).toString()
         val req = Request.Builder().url("$HTTP/api/messages/send").header("Authorization", "Bearer $jwt")
             .post(body.toRequestBody("application/json".toMediaType())).build()
         call(req) { code, _ ->

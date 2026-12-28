@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct PulseApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var mesh = MeshManager()
     @StateObject private var updater = UpdateChecker()
     @StateObject private var auth = AuthManager()
@@ -23,6 +24,7 @@ struct PulseApp: App {
             .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .onAppear {
                 updater.checkSilently()
+                PushManager.shared.onWake = { mesh.onlineRelay.reconnectIfNeeded() }
                 mesh.onlineRelay.onSessionEnded = {
                     mesh.signOut()
                     auth.logout()
@@ -32,6 +34,7 @@ struct PulseApp: App {
             .onChange(of: scenePhase) { phase in
                 if phase == .active {
                     mesh.onlineRelay.reconnectIfNeeded()
+                    PushManager.clearPlaceholders()
                     if let chat = mesh.activeChatId { mesh.markRead(chat) }
                 } else if phase == .background {
                     mesh.saveHistory(now: true)

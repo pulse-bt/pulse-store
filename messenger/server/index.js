@@ -1,5 +1,8 @@
 const http = require("http");
 const crypto = require("crypto");
+const http2 = require("http2");
+const path = require("path");
+const fs = require("fs");
 const nodemailer = require("nodemailer");
 const { WebSocketServer } = require("ws");
 const { Pool } = require("pg");
@@ -164,6 +167,91 @@ function pushMessages(ws, rows) {
   }
 }
 
+// --- Push to iPhones through Apple. Apple sees only "Новое сообщение": no text and no sender. ---
+// Every signing team needs its own key, stored as <TEAM>_<KEY ID>.p8
+const APNS_DIR = process.env.APNS_DIR || "/run/apns";
+const apnsKeys = new Map();
+try {
+  for (const f of fs.readdirSync(APNS_DIR)) {
+    const m = f.match(/^([A-Z0-9]{10})_([A-Z0-9]{10})\.p8$/);
+    if (m) apnsKeys.set(m[1], { id: m[2], key: crypto.createPrivateKey(fs.readFileSync(path.join(APNS_DIR, f))) });
+  }
+} catch (e) {
+  if (e.code !== "ENOENT") console.error("Push keys:", e.message);
+}
+const apnsSessions = new Map();
+
+function apnsToken(team) {
+  const k = apnsKeys.get(team);
+  const now = Math.floor(Date.now() / 1000);
+  if (!k.jwt || now - k.at > 2400) { // Apple wants a token between 20 and 60 minutes old
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const data = `${part({ alg: "ES256", kid: k.id })}.${part({ iss: team, iat: now })}`;
+    k.jwt = `${data}.${crypto.sign("sha256", Buffer.from(data), { key: k.key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+    k.at = now;
+  }
+  return k.jwt;
+}
+
+function apnsSession(host) {
+  let s = apnsSessions.get(host);
+  if (!s || s.closed || s.destroyed) {
+    s = http2.connect(host);
+    const drop = () => { if (apnsSessions.get(host) === s) apnsSessions.delete(host); };
+    s.on("error", (e) => { console.error("Push connection:", e.code || e.message); drop(); });
+    s.on("goaway", drop);
+    s.on("close", drop);
+    s.setTimeout(10 * 60_000, () => s.close());
+    s.unref();
+    apnsSessions.set(host, s);
+  }
+  return s;
+}
+
+function pushOne(d) {
+  return new Promise((resolve) => {
+    const host = process.env.APNS_HOST || (d.sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com");
+    let status = 0, text = "";
+    const req = apnsSession(host).request({
+      ":method": "POST", ":path": `/3/device/${d.token}`, authorization: `bearer ${apnsToken(d.team)}`,
+      "apns-topic": d.topic, "apns-push-type": "alert", "apns-priority": "10", "apns-collapse-id": "message",
+      "apns-expiration": String(Math.floor(Date.now() / 1000) + 86400)
+    });
+    req.setTimeout(10_000, () => req.close());
+    req.on("response", (h) => { status = h[":status"]; });
+    req.on("data", (c) => { text += c; });
+    req.on("error", () => {});
+    req.on("close", async () => {
+      try {
+        if (status === 410 || (status === 400 && text.includes("BadDeviceToken"))) {
+          await pool.query("DELETE FROM push_tokens WHERE token = $1", [d.token]);
+        } else if (status !== 200) console.error("Push refused:", status, text.slice(0, 100));
+      } catch (e) {
+        console.error("Push cleanup:", e.message);
+      }
+      resolve();
+    });
+    req.end(JSON.stringify({ aps: { alert: { title: "Pulse", body: "Новое сообщение" }, sound: "default", "content-available": 1 } }));
+  });
+}
+
+// Waits a moment first: if the app is open it confirms the message and no push is needed
+function pushLater(id, username) {
+  if (apnsKeys.size === 0) return;
+  setTimeout(async () => {
+    try {
+      const waiting = await pool.query("SELECT 1 FROM messages WHERE id = $1", [id]);
+      if (waiting.rows.length === 0) return;
+      const q = await pool.query(
+        "SELECT p.token, p.topic, p.team, p.sandbox FROM push_tokens p JOIN users u ON u.id = p.user_id WHERE u.username = $1", [username]
+      );
+      await Promise.all(q.rows.filter((d) => apnsKeys.has(d.team)).map(pushOne));
+    } catch (e) {
+      console.error("Push error:", e.message);
+    }
+  }, Number(process.env.PUSH_DELAY_MS || 4000)).unref();
+}
+
 async function sendMessage(fromUser, body) {
   const target = cleanName(body.to);
   const payload = typeof body.payload === "string" ? body.payload : "";
@@ -172,11 +260,13 @@ async function sendMessage(fromUser, body) {
   if (typeof id !== "string" || !/^[\w-]{1,80}$/.test(id)) throw new HttpError(400, "Некорректный id");
   const realTarget = await resolveUser(target);
   if (!realTarget) throw new HttpError(404, "Пользователь не найден");
-  await pool.query(
+  const stored = await pool.query(
     "INSERT INTO messages (id, from_user, to_user, payload, delivered) VALUES ($1, $2, $3, $4, FALSE) ON CONFLICT DO NOTHING",
     [id, sealSender(fromUser), userHash(realTarget), payload]
   );
   for (const ws of liveSockets(realTarget)) pushMessages(ws, [{ id, from: fromUser, payload }]);
+  // Edits, reactions and "read" marks travel the same way, so new apps say what deserves a push
+  if (stored.rowCount === 1 && (body.notify === 1 || /^E2E(_VOICE|_PHOTO)?:/.test(payload))) pushLater(id, realTarget);
   return id;
 }
 
@@ -279,6 +369,13 @@ async function initDB() {
       to_user TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS push_tokens (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      topic TEXT NOT NULL,
+      team TEXT NOT NULL,
+      sandbox BOOLEAN DEFAULT FALSE
+    );
     ALTER TABLE receipts ADD COLUMN IF NOT EXISTS failed BOOLEAN DEFAULT FALSE;
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
@@ -304,7 +401,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/health") {
-      return sendJson(res, 200, { status: "ok", version: "4.3.0", smtp: !!mailer, online: clients.size });
+      return sendJson(res, 200, { status: "ok", version: "4.4.0", smtp: !!mailer, online: clients.size });
     }
 
     // Pulse Store: iOS installs only through a manifest fetched over HTTPS. The app itself is
@@ -550,6 +647,23 @@ const server = http.createServer(async (req, res) => {
       const q = await pool.query("SELECT encrypted_blob, updated_at FROM backups WHERE user_id = $1", [session.id]);
       if (q.rows.length === 0) return sendJson(res, 404, { error: "No backup found" });
       return sendJson(res, 200, q.rows[0]);
+    }
+
+    // PUT /api/push registers this iPhone, DELETE forgets it. "supported" = there is a key for the app's team
+    if ((req.method === "PUT" || req.method === "DELETE") && url.pathname === "/api/push") {
+      if (!session) return sendJson(res, 401, { error: "Unauthorized" });
+      const { token, topic, team, sandbox } = await readJsonBody(req);
+      if (typeof token !== "string" || !/^[0-9a-f]{64,200}$/.test(token)) return sendJson(res, 400, { error: "Bad token" });
+      if (req.method === "DELETE") {
+        await pool.query("DELETE FROM push_tokens WHERE token = $1 AND user_id = $2", [token, session.id]);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (!/^[A-Za-z0-9.-]{3,155}$/.test(String(topic)) || !/^[A-Z0-9]{10}$/.test(String(team))) return sendJson(res, 400, { error: "Bad app" });
+      await pool.query(
+        "INSERT INTO push_tokens (token, user_id, topic, team, sandbox) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (token) DO UPDATE SET user_id = $2, topic = $3, team = $4, sandbox = $5",
+        [token, session.id, topic, team, sandbox === true]
+      );
+      return sendJson(res, 200, { ok: true, supported: apnsKeys.has(team) });
     }
 
     // POST /api/messages/send — stored before the reply; "delivered" arrives later as an ack event

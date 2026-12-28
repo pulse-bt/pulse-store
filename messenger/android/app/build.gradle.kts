@@ -11,8 +11,8 @@ android {
         applicationId = "com.pulsebt.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 61
-        versionName = "6.1.0"
+        versionCode = 62
+        versionName = "6.2.0"
     }
 
     // The same key for every release, so new versions install over old ones. It lives in GitHub secrets.

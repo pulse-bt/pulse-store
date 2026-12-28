@@ -221,7 +221,7 @@ final class OnlineRelayManager: ObservableObject {
         sendJSON(["type": "typing", "to": Self.clean(username)])
     }
 
-    func sendMessage(id: String, toUsername: String, payload: String, completion: @escaping (SendResult) -> Void) {
+    func sendMessage(id: String, toUsername: String, payload: String, notify: Bool, completion: @escaping (SendResult) -> Void) {
         guard !token.isEmpty, let url = URL(string: "\(Self.httpBase)/api/messages/send") else {
             completion(.offline)
             return
@@ -231,7 +231,7 @@ final class OnlineRelayManager: ObservableObject {
         req.timeoutInterval = 60
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["id": id, "to": Self.clean(toUsername), "payload": payload])
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["id": id, "to": Self.clean(toUsername), "payload": payload, "notify": notify ? 1 : 0] as [String: Any])
         URLSession.shared.dataTask(with: req) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }

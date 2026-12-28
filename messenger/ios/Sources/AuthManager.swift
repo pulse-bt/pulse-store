@@ -26,6 +26,7 @@ final class AuthManager: ObservableObject {
     }
 
     func logout() {
+        PushManager.shared.forget()
         KeychainHelper.delete(key: "pulse_jwt")
         KeychainHelper.delete(key: "pulse_email")
         KeychainHelper.delete(key: "pulse_backup_secret")

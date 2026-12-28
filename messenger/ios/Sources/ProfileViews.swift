@@ -112,6 +112,7 @@ struct CardRow: View {
 // MARK: - Me
 
 struct MyProfileView: View {
+    @ObservedObject private var push = PushManager.shared
     @EnvironmentObject var mesh: MeshManager
     @EnvironmentObject var auth: AuthManager
     @AppStorage("pulse_theme") private var theme = "system"
@@ -148,6 +149,18 @@ struct MyProfileView: View {
                     toggle("Вибрация", "iphone.radiowaves.left.and.right", $mesh.hapticsEnabled)
                 }
                 if auth.isAuthenticated {
+                    CardGroup {
+                        HStack(spacing: 14) {
+                            Image(systemName: "app.badge").frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Уведомления, когда Pulse закрыт")
+                                Text(push.state.text).font(.footnote).foregroundColor(.quiet)
+                            }
+                            Spacer()
+                        }
+                        .foregroundColor(.ink).padding(.horizontal, 18).padding(.vertical, 8).frame(minHeight: 48)
+                        .accessibilityElement(children: .combine)
+                    }
                     CardGroup {
                         Button { mesh.exportHistoryData().map { auth.uploadEncryptedBackup(historyData: $0) } } label: {
                             CardRow(title: "Сохранить копию чатов", icon: "icloud.and.arrow.up")

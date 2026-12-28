@@ -413,7 +413,7 @@ class ChatStore(
                 main.post {
                     if (account != username) return@post
                     if (payload == null) return@post drop()
-                    relay.sendMessage(id, user, payload) { result ->
+                    relay.sendMessage(id, user, payload, msg != null) { result ->
                         if (account != username) return@sendMessage
                         when (result) {
                             SendResult.STORED -> {
