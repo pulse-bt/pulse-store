@@ -41,9 +41,12 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           T="$ANDROID_HOME/cmdline-tools/latest/bin"; I="system-images;android-34;google_apis;x86_64"
           (yes || true) | "$T/sdkmanager" --install emulator platform-tools "$I" > /dev/null
+          sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$T/avdmanager" create avd -n t -k "$I" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-front emulated -camera-back emulated -memory 4096 > emulator.log 2>&1 &
-          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 10; kill -0 $! || { cat emulator.log; exit 1; }
+          timeout 240 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -60 emulator.log; exit 1; }
       - name: Test
         run: |
           A="$ANDROID_HOME/platform-tools/adb"; O=messenger/android/app/build/outputs/apk
