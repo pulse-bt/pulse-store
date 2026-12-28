@@ -1,3 +1,1 @@
-# Apple push keys never go into the repository
 *.p8
-messenger/server/apns/

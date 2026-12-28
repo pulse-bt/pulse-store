@@ -1,9 +1,9 @@
-name: Store
+name: Build
 
 on:
   push:
     branches: [ main ]
-    paths: [ "store/**", ".github/workflows/store.yml" ]
+    paths: [ "ios/**", ".github/workflows/build.yml" ]
   workflow_dispatch:
     inputs:
       only:
@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: store/ios
+        working-directory: ios
     steps:
       - uses: actions/checkout@v4
 
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: PulseStore-unsigned-ipa
-          path: store/ios/PulseStore-unsigned.ipa
+          path: ios/PulseStore-unsigned.ipa
 
   test:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'test' }}
@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: store/ios
+        working-directory: ios
     steps:
       - uses: actions/checkout@v4
 
@@ -93,4 +93,4 @@ jobs:
         if: always()
         with:
           name: screenshots
-          path: store/ios/shots
+          path: ios/shots

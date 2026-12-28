@@ -9,10 +9,10 @@ struct Source: Codable, Identifiable, Equatable, Hashable {
     var isPulse: Bool { self == .pulse }
     var isStore: Bool { self == .store }
     var title: String { isPulse ? "Pulse" : isStore ? "Pulse Store" : repo.split(separator: "/").last.map(String.init) ?? repo }
-    /// Messenger releases stay here: installed Pulse versions look for updates at this address
-    static let pulse = Source(repo: "zajnudinovabdulmazid-code/pulse-bt-messenger")
-    /// The store itself: releases tagged store-v1.2.3
-    static let store = Source(repo: "zajnudinovabdulmazid-code/pulse")
+    static let pulse = Source(repo: "pulse-bt/pulse")
+    static let store = Source(repo: "pulse-bt/pulse-store")
+    /// Where Pulse lived for stores up to 1.0.1; GitHub forwards from there
+    static let oldPulse = Source(repo: "zajnudinovabdulmazid-code/pulse-bt-messenger")
 
     static func parse(_ text: String) -> Source? {
         var path = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -37,7 +37,7 @@ struct Release: Equatable, Identifiable {
 
     static func isNewer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
 
-    static func parse(_ data: Data, tag start: String = "v") -> [Release] {
+    static func parse(_ data: Data) -> [Release] {
         struct Item: Decodable {
             struct Asset: Decodable { let name: String; let size: Int; let digest: String?; let browser_download_url: URL }
             let tag_name: String, body: String?, draft: Bool, prerelease: Bool, assets: [Asset]
@@ -47,7 +47,8 @@ struct Release: Equatable, Identifiable {
             guard !item.draft, !item.prerelease, let ipa = item.assets.first(where: { $0.name.lowercased().hasSuffix(".ipa") }),
                   ipa.browser_download_url.scheme == "https" else { return nil }
             let tag = item.tag_name
-            guard start == "v" || tag.hasPrefix(start) else { return nil }
+            // The store used to be tagged store-v1.0.1
+            let start = tag.hasPrefix("store-v") ? "store-v" : "v"
             let digest = ipa.digest.flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil }
             return Release(version: tag.hasPrefix(start) ? String(tag.dropFirst(start.count)) : tag, notes: item.body ?? "",
                            file: ipa.browser_download_url, size: ipa.size, sha256: digest)
@@ -77,11 +78,10 @@ final class Catalog: ObservableObject {
         let saved = UserDefaults.standard.data(forKey: "sources").flatMap { try? JSONDecoder().decode([Source].self, from: $0) } ?? []
         sources = [.pulse] + saved.filter { !$0.isStore }
         for source in sources + [.store] {
-            if let data = UserDefaults.standard.data(forKey: "releases." + source.id) { releases[source.id] = Self.parse(data, source) }
+            if let data = UserDefaults.standard.data(forKey: "releases." + source.id) { releases[source.id] = Release.parse(data) }
         }
     }
 
-    private static func parse(_ data: Data, _ source: Source) -> [Release] { Release.parse(data, tag: source.isStore ? "store-v" : "v") }
     func latest(_ source: Source) -> Release? { releases[source.id]?.first }
 
     func refresh() async {
@@ -96,7 +96,7 @@ final class Catalog: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: call)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200 else { throw Problem(code == 404 ? "Такого репозитория нет" : "GitHub не ответил, попробуй позже") }
-            releases[source.id] = Self.parse(data, source)
+            releases[source.id] = Release.parse(data)
             failed.remove(source.id)
             UserDefaults.standard.set(data, forKey: "releases." + source.id)
         } catch {

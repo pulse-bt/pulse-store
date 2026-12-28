@@ -33,4 +33,4 @@ $O cms -sign -binary -nodetach -in p.plist -signer leaf.pem -inkey leaf.key -out
 profile '*' wildcard.mobileprovision
 profile 'com.pulsebt.ios' explicit.mobileprovision
 rm -f leaf.csr ext p.plist *.key ca.srl
-curl -fsSL -o Pulse.ipa https://github.com/zajnudinovabdulmazid-code/pulse-bt-messenger/releases/download/v6.0.0/Pulse-unsigned.ipa
+curl -fsSL -o Pulse.ipa https://github.com/pulse-bt/pulse/releases/download/v6.0.0/Pulse-unsigned.ipa

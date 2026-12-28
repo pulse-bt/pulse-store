@@ -133,7 +133,13 @@ final class Installer: ObservableObject {
     private var attempt = 0
     private let settings = UserDefaults.standard
 
-    init() { look() }
+    init() {
+        // What was installed is remembered per repository, and Pulse has moved
+        for key in ["installed.", "team.", "bundle."] where settings.object(forKey: key + Source.pulse.id) == nil {
+            if let old = settings.object(forKey: key + Source.oldPulse.id) { settings.set(old, forKey: key + Source.pulse.id) }
+        }
+        look()
+    }
 
     /// Sees Pulse only when this store installed it
     func look() {

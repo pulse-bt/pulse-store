@@ -41,7 +41,7 @@ final class StoreTests: XCTestCase {
         """
         XCTAssertEqual(Release.parse(Data(json.utf8)).map(\.version), ["6.10.0", "6.0.0"])
         let mixed = json.replacingOccurrences(of: "v6.0.0", with: "store-v1.1.0")
-        XCTAssertEqual(Release.parse(Data(mixed.utf8), tag: "store-v").map(\.version), ["1.1.0"])
+        XCTAssertEqual(Release.parse(Data(mixed.utf8)).map(\.version), ["6.10.0", "1.1.0"])
         XCTAssertEqual(Source.parse(" https://github.com/a/b-c/releases ")?.repo, "a/b-c")
         XCTAssertNil(Source.parse("https://github.com/a/..")); XCTAssertNil(Source.parse("hello"))
     }
@@ -98,6 +98,17 @@ final class StoreTests: XCTestCase {
         XCTAssertNotNil(draft.p12)
         draft.clear()
         XCTAssertNil(draft.p12)
+    }
+
+    /// Stores up to 1.0.1 remembered Pulse under its old address
+    @MainActor func testMove() {
+        let settings = UserDefaults.standard, now = "team." + Source.pulse.id, old = "team." + Source.oldPulse.id
+        settings.removeObject(forKey: now)
+        settings.set("TEAM", forKey: old)
+        _ = Installer()
+        XCTAssertEqual(settings.string(forKey: now), "TEAM")
+        settings.removeObject(forKey: now)
+        settings.removeObject(forKey: old)
     }
 
     @MainActor func testVault() throws {
