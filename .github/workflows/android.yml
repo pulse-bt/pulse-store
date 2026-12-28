@@ -54,8 +54,8 @@ jobs:
       - name: Build signed APK
         working-directory: android
         env:
-          KEY: ${{ secrets.ANDROID_KEYSTORE }}
-          PULSE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY: ${{ secrets.STORE_KEYSTORE }}
+          PULSE_KEYSTORE_PASSWORD: ${{ secrets.STORE_KEYSTORE_PASSWORD }}
         run: |
           [ -n "$KEY" ] || { echo "No key yet: no file for release"; exit 0; }
           export PULSE_KEYSTORE="$RUNNER_TEMP/store.p12"
