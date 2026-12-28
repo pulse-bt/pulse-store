@@ -348,6 +348,7 @@ extension MeshManager {
         remove(msg.id, in: msg.chatId, fromMe: nil)
         if forBoth, msg.isFromMe, let user = peerUsername(msg.chatId) {
             sendControl(Envelope(k: "del", r: msg.id), to: user)
+            msg.file.map(FileBox.delete)
         }
     }
 

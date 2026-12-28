@@ -1,0 +1,99 @@
+name: Messenger test
+
+# The real apps talk to a throwaway server and an echo bot on the same runner
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        type: choice
+        options: [ all, android, ios ]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: ${{ inputs.only != 'ios' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.7 }
+      - name: Server and films
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          bash messenger/test/run.sh
+          bash messenger/test/films.sh messenger/android/app/src/androidTest/assets
+          cd messenger/android/app/src/main
+          sed -i 's#https://pulsebt-chat.duckdns.org#http://10.0.2.2:8080#; s#wss://pulsebt-chat.duckdns.org#ws://10.0.2.2:8080#' java/com/pulsebt/android/*.kt
+          sed -i 's/usesCleartextTraffic="false"/usesCleartextTraffic="true"/' AndroidManifest.xml
+          ! grep -rn duckdns java
+      - name: Build
+        working-directory: messenger/android
+        run: gradle -q assembleDebug assembleDebugAndroidTest
+      - name: Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          T="$ANDROID_HOME/cmdline-tools/latest/bin"; I="system-images;android-34;google_apis;x86_64"
+          (yes || true) | "$T/sdkmanager" --install emulator platform-tools "$I" > /dev/null
+          echo no | "$T/avdmanager" create avd -n t -k "$I" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-front emulated -camera-back emulated -memory 4096 > emulator.log 2>&1 &
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: Test
+        run: |
+          A="$ANDROID_HOME/platform-tools/adb"; O=messenger/android/app/build/outputs/apk
+          "$A" install -r "$O/debug/app-debug.apk"; "$A" install -r "$O/androidTest/debug/app-debug-androidTest.apk"
+          "$A" logcat -c
+          timeout 900 "$A" shell am instrument -w com.pulsebt.android.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+          "$A" logcat -d -b crash,main | grep -E "AndroidRuntime|TestRunner|CameraX|Transformer|Recorder|VideoCapture" | tail -150 > logcat.txt || true
+          mkdir shots; "$A" pull /sdcard/Download shots || true
+          cat messenger/test/bot.log
+          grep -q "OK (1 test)" result.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-shots
+          path: |
+            shots
+            logcat.txt
+            result.txt
+            messenger/test/*.log
+
+  ios:
+    if: ${{ inputs.only != 'android' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Server and films
+        run: |
+          brew install -q xcodegen ffmpeg
+          bash messenger/test/run.sh
+          bash messenger/test/films.sh /tmp/pulse-films; mkdir -p /tmp/pulse-shots
+          cd messenger/ios
+          sed -i '' 's#https://pulsebt-chat.duckdns.org#http://127.0.0.1:8080#; s#wss://pulsebt-chat.duckdns.org#ws://127.0.0.1:8080#' Sources/*.swift
+          ! grep -rn duckdns Sources
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" Sources/Info.plist
+          sed -i '' 's/: "NO"/: "YES"/' project.yml
+          xcodegen generate
+      - name: Test in the simulator
+        working-directory: messenger/ios
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')][-1])")
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "id=$ID" -derivedDataPath build-sim \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES test | grep -E "error:|Test Case|Executed|\*\* |fatal|Fatal"
+      - if: always()
+        run: cat messenger/test/bot.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-shots
+          path: |
+            /tmp/pulse-shots
+            messenger/test/*.log

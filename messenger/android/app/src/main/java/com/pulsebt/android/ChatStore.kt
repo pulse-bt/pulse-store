@@ -855,7 +855,10 @@ class ChatStore(
 
     fun delete(user: String, msg: OnlineMessage, forBoth: Boolean) {
         remove(msg.id, user, null)
-        if (forBoth && msg.mine) control(user, JSONObject().put("k", "del").put("r", msg.id))
+        if (!forBoth || !msg.mine) return
+        control(user, JSONObject().put("k", "del").put("r", msg.id))
+        val token = auth.token
+        if (msg.info != null && token != null) net.execute { FileBox.delete(msg.info, token) }
     }
 
     fun react(user: String, msg: OnlineMessage, emoji: String) {

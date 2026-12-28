@@ -30,7 +30,8 @@ struct MediaInfo: Codable, Hashable {
 
     var safeName: String {
         let clean = name.components(separatedBy: CharacterSet(charactersIn: "/\\:").union(.controlCharacters).union(.newlines)).joined(separator: "_")
-        let trimmed = String(clean.drop { $0 == "." || $0 == " " }.suffix(100))
+        var trimmed = String(clean.drop { $0 == "." || $0 == " " }.suffix(100))
+        while trimmed.utf8.count > 200 { trimmed.removeFirst() } // file systems allow 255 bytes
         return trimmed.isEmpty ? "Файл" : trimmed
     }
 
@@ -138,9 +139,10 @@ enum FileBox {
 extension ChatMessage {
     /// Files live next to the history, one folder per message
     private var folder: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let safe = String(id.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(80))
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("media", isDirectory: true)
-            .appendingPathComponent(String(id.filter { $0.isLetter || $0.isNumber || $0 == "-" }), isDirectory: true)
+            .appendingPathComponent(safe.isEmpty ? "_" : safe, isDirectory: true)
     }
     var fileURL: URL? { file.map { folder.appendingPathComponent($0.safeName) } }
     var localFile: URL? { fileURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } }

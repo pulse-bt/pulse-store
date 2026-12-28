@@ -1,0 +1,5 @@
+test/node_modules/
+test/files/
+test/server.js
+test/*.log
+test/package-lock.json

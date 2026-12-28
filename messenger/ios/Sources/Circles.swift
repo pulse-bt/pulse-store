@@ -23,6 +23,7 @@ final class CircleCamera: NSObject, ObservableObject, AVCaptureFileOutputRecordi
     private var after = After.finish
     private var parts: [URL] = []
     private var before = 0.0
+    private var closed = false
     private var timer: Timer?
     private var onDone: (([URL]) -> Void)?
 
@@ -83,6 +84,7 @@ final class CircleCamera: NSObject, ObservableObject, AVCaptureFileOutputRecordi
 
     func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo fileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
         DispatchQueue.main.async {
+            self.timer?.invalidate()
             self.parts.append(fileURL)
             self.before = self.seconds
             switch self.after {
@@ -96,6 +98,7 @@ final class CircleCamera: NSObject, ObservableObject, AVCaptureFileOutputRecordi
                 }
             case .finish:
                 self.close()
+                self.closed = true
                 if let done = self.onDone {
                     self.onDone = nil
                     done(self.parts)
@@ -119,7 +122,7 @@ final class CircleCamera: NSObject, ObservableObject, AVCaptureFileOutputRecordi
 
     func finish(_ done: @escaping ([URL]) -> Void) {
         onDone = done
-        if recording { stop(.finish) } else if full, !session.isRunning {
+        if recording { stop(.finish) } else if closed {
             onDone = nil
             done(parts)
         }

@@ -13,6 +13,7 @@ android {
         targetSdk = 34
         versionCode = 62
         versionName = "6.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // The same key for every release, so new versions install over old ones. It lives in GitHub secrets.
@@ -74,5 +75,8 @@ dependencies {
     implementation("androidx.media3:media3-transformer:$media3")
     implementation("androidx.media3:media3-effect:$media3")
     implementation("androidx.media3:media3-common:$media3")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     implementation("dev.chrisbanes.haze:haze:0.7.3")
 }
