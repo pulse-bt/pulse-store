@@ -1,6 +1,6 @@
-# Pulse Store – установка Pulse на iPhone
+# Pulse Store – установка Pulse
 
-Приложение для iPhone, которое скачивает [Pulse](https://github.com/pulse-bt/pulse), подписывает его твоим сертификатом прямо на телефоне и ставит. Так же ставит свои IPA и приложения из релизов на GitHub.
+Приложение для iPhone и Android. На Android оно скачивает [Pulse](https://github.com/pulse-bt/pulse), ставит и обновляет, сертификаты не нужны. На iPhone приложение, которое скачивает [Pulse](https://github.com/pulse-bt/pulse), подписывает его твоим сертификатом прямо на телефоне и ставит. Так же ставит свои IPA и приложения из релизов на GitHub.
 
 [![Версия](https://img.shields.io/github/v/release/pulse-bt/pulse-store?label=версия&color=5865b8)](https://github.com/pulse-bt/pulse-store/releases)
 [![Сборка](https://github.com/pulse-bt/pulse-store/actions/workflows/build.yml/badge.svg)](https://github.com/pulse-bt/pulse-store/actions/workflows/build.yml)
@@ -8,6 +8,7 @@
 ## Скачать
 
 * [iPhone с iOS 16 и новее](https://github.com/pulse-bt/pulse-store/releases/latest) (`PulseStore-unsigned.ipa`)
+* [Android 8 и новее](https://github.com/pulse-bt/pulse-store/releases/latest) (`PulseStore-Android.apk`), начиная с версии 2.0
 
 В первый раз стор нужно подписать своим сертификатом в другом приложении. Начиная с версии 1.1.0 дальше он обновляет себя сам.
 
