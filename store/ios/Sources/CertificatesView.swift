@@ -76,37 +76,25 @@ extension Certificate.State {
 struct AddCertificateView: View {
     @EnvironmentObject private var vault: Vault
     @Environment(\.dismiss) private var dismiss
-    @State private var p12: (name: String, data: Data)?
-    @State private var profile: (name: String, data: Data)?
+    @EnvironmentObject private var draft: CertificateDraft
     @State private var password = ""
-    @State private var pickingProfile = false
     @State private var picking = false
-    @State private var problem: String?
     @State private var busy = false
 
     var body: some View {
         Sheet(title: "Новый сертификат", note: "Оба файла обычно присылают вместе. Если пришёл архив, сначала открой его в «Файлах».") {
-            file("Выбрать файл .p12", p12?.name) { pickingProfile = false; picking = true }
-            file("Выбрать .mobileprovision", profile?.name) { pickingProfile = true; picking = true }
+            file("Выбрать файл .p12", draft.p12?.name) { picking = true }
+            file("Выбрать .mobileprovision", draft.profile?.name) { picking = true }
             SecureField("Пароль от .p12", text: $password)
                 .textContentType(.oneTimeCode)
                 .padding(.horizontal, 18).frame(minHeight: 56)
                 .background(Color.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            if let problem { Text(problem).font(.subheadline).foregroundColor(.danger) }
-            BigButton(title: busy ? "Проверяем…" : "Проверить и сохранить", action: save).disabled(p12 == nil || profile == nil || busy)
-            BigButton(title: "Отмена", soft: true) { dismiss() }
+            if let problem = draft.problem { Text(problem).font(.subheadline).foregroundColor(.danger) }
+            BigButton(title: busy ? "Проверяем…" : "Проверить и сохранить", action: save).disabled(draft.p12 == nil || draft.profile == nil || busy)
+            Text("Если файл не выбирается, открой его в «Файлах», нажми «Поделиться» и выбери Pulse Store.").font(.footnote).foregroundColor(.quiet)
+            BigButton(title: "Отмена", soft: true) { draft.clear(); dismiss() }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-            do {
-                let url = try result.get()
-                let open = url.startAccessingSecurityScopedResource()
-                defer { if open { url.stopAccessingSecurityScopedResource() } }
-                guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) < 5_000_000 else { throw Problem("Это не тот файл: слишком большой") }
-                let picked = (url.lastPathComponent, try Data(contentsOf: url))
-                if pickingProfile { profile = picked } else { p12 = picked }
-                problem = nil
-            } catch { problem = error.localizedDescription }
-        }
+        .sheet(isPresented: $picking) { FilePicker { draft.take($0) }.ignoresSafeArea() }
     }
 
     private func file(_ title: String, _ name: String?, _ action: @escaping () -> Void) -> some View {
@@ -122,17 +110,18 @@ struct AddCertificateView: View {
     }
 
     private func save() {
-        guard let p12, let profile else { return }
+        guard let p12 = draft.p12, let profile = draft.profile else { return }
         let secret = password
-        busy = true; problem = nil
+        busy = true; draft.problem = nil
         Task {
             do {
                 let certificate = try await Task.detached { try Certificate.open(p12: p12.data, password: secret, profile: profile.data) }.value
                 if await certificate.askRevoked() == true { throw Problem("Apple уже отозвала этот сертификат") }
                 try vault.add(certificate)
                 password = ""
+                draft.clear()
                 dismiss()
-            } catch { problem = error.localizedDescription }
+            } catch { draft.problem = error.localizedDescription }
             busy = false
         }
     }

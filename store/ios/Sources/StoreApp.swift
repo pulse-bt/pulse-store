@@ -7,6 +7,7 @@ struct StoreApp: App {
     @StateObject private var vault = Vault()
     @StateObject private var catalog = Catalog()
     @StateObject private var installer = Installer()
+    @StateObject private var draft = CertificateDraft()
     @AppStorage("theme") private var theme = "system"
     @AppStorage("accent") private var accent = Brand.palette[0]
     private static let check = "com.pulsebt.store.check"
@@ -17,6 +18,7 @@ struct StoreApp: App {
                 .environmentObject(vault)
                 .environmentObject(catalog)
                 .environmentObject(installer)
+                .environmentObject(draft)
                 .environment(\.brand, Brand(hex: accent))
                 .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
                 .task {
@@ -51,6 +53,8 @@ struct RootView: View {
     @State private var tab = Tab.apps
     @State private var panel: Panels?
     @EnvironmentObject private var installer: Installer
+    @EnvironmentObject private var vault: Vault
+    @EnvironmentObject private var draft: CertificateDraft
     @Environment(\.brand) private var brand
 
     var body: some View {
@@ -83,6 +87,16 @@ struct RootView: View {
         .alert("Не получилось", isPresented: Binding(get: { installer.problem != nil && panel == nil }, set: { if !$0 { installer.problem = nil } })) {
             Button("Понятно") {}
         } message: { Text(installer.problem ?? "") }
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            if url.pathExtension.lowercased() == "ipa" {
+                panel = .ownFile
+                installer.installFile(url, vault: vault)
+            } else {
+                draft.take(url)
+                panel = .add
+            }
+        }
         .onAppear {
             #if DEBUG
             // Screenshots in the automatic build

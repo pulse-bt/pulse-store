@@ -240,8 +240,6 @@ struct OwnFileView: View {
             if let problem = installer.problem { Text(problem).font(.subheadline).foregroundColor(.danger) }
             BigButton(title: "Закрыть", soft: true) { dismiss() }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-            if case .success(let url) = result { installer.installFile(url, vault: vault) }
-        }
+        .sheet(isPresented: $picking) { FilePicker { installer.installFile($0, vault: vault) }.ignoresSafeArea() }
     }
 }

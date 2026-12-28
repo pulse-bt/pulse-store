@@ -71,6 +71,27 @@ final class StoreTests: XCTestCase {
         try? whole.write(to: URL(fileURLWithPath: "/tmp/store-signed.ipa"))
     }
 
+    /// The way files arrive from the picker: a temporary copy, in any order
+    @MainActor func testDraft() throws {
+        let draft = CertificateDraft(), folder = FileManager.default.temporaryDirectory
+        for name in ["wildcard.mobileprovision", "legacy.p12"] {
+            let copy = folder.appendingPathComponent(name)
+            try fixture(name).write(to: copy)
+            draft.take(copy)
+            XCTAssertNil(draft.problem)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        }
+        let c = try Certificate.open(p12: XCTUnwrap(draft.p12).data, password: "test", profile: XCTUnwrap(draft.profile).data)
+        XCTAssertEqual(c.team, "TESTTEAM01")
+        let zip = folder.appendingPathComponent("a.zip")
+        try Data("x".utf8).write(to: zip)
+        draft.take(zip)
+        XCTAssertNotNil(draft.problem)
+        XCTAssertNotNil(draft.p12)
+        draft.clear()
+        XCTAssertNil(draft.p12)
+    }
+
     @MainActor func testVault() throws {
         let vault = Vault(), c = try certificate()
         try vault.add(c)
