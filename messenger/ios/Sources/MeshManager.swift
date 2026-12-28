@@ -244,6 +244,8 @@ final class MeshManager: NSObject, ObservableObject {
         saveHistory(now: true)
         saveQueue.sync {}
         myUsername = ""
+        extraUsernames = []
+        transferTasks.values.forEach { $0.cancel() }
         myName = UIDevice.current.name
         myBio = ""
         myColor = ""
