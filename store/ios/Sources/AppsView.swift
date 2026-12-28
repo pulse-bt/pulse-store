@@ -9,7 +9,7 @@ struct AppIcon: View {
             .frame(width: size, height: size)
             .overlay {
                 if source.isPulse {
-                    Image(systemName: "waveform.path.ecg").font(.system(size: size * 0.46, weight: .medium)).foregroundColor(.white)
+                    Image("Pulse").resizable().clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
                 } else {
                     Text(source.title.prefix(1).uppercased()).font(.system(size: size * 0.46, weight: .semibold)).foregroundColor(.white)
                 }
