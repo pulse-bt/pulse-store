@@ -18,8 +18,15 @@ struct SettingsView: View {
     @State private var denied = false
     private let themes = [("system", "Как в iPhone"), ("light", "Светлая"), ("dark", "Тёмная")]
 
+    private var storeState: String {
+        let have = Catalog.storeVersion ?? ""
+        guard let new = catalog.latest(.store), Release.isNewer(new.version, than: have) else { return have }
+        return "Вышла \(new.version)"
+    }
+
     var body: some View {
         Panel(title: "Обновления") {
+            Button { panel = .store } label: { Row(icon: "bag", title: "Обновить Pulse Store") { Next(value: storeState) } }.buttonStyle(.plain)
             SwitchRow(icon: "arrow.down.circle", title: "Скачивать заранее", note: "Останется только подтвердить установку", isOn: $autoDownload)
             SwitchRow(icon: "wifi", title: "Только по Wi-Fi", note: "Для скачивания заранее", isOn: $wifiOnly).disabled(!autoDownload)
             SwitchRow(icon: "bell", title: "Сообщать о новых версиях", note: denied ? "Разреши уведомления в настройках iPhone" : "iPhone сам решает, когда проверять", isOn: $notify)
@@ -76,7 +83,7 @@ struct AppIDView: View {
     @Environment(\.dismiss) private var dismiss
     private var valid: Bool { text.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil && text != Bundle.main.bundleIdentifier }
     var body: some View {
-        Sheet(title: "ID приложения", note: "Если его поменять, iPhone поставит второй Pulse рядом, без старых чатов. Когда сертификат разрешает только один ID, стор возьмёт его.") {
+        Sheet(title: "ID приложения", note: "Если его поменять, iPhone поставит второй Pulse рядом, без старых чатов.") {
             TextField(Signer.pulseID, text: $text)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable)
                 .padding(.horizontal, 18).frame(minHeight: 56)

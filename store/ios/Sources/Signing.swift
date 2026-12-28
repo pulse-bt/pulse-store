@@ -26,7 +26,7 @@ struct Certificate: Codable, Identifiable, Equatable {
     let name: String
     let team: String
     let prefix: String
-    /// "*" or the only allowed app, e.g. "com.pulsebt.ios"
+    /// "*" or the one written in the profile, e.g. "com.pulsebt.ios"
     let appID: String
     let expires: Date
     let allDevices: Bool
@@ -41,6 +41,7 @@ struct Certificate: Codable, Identifiable, Equatable {
     enum State { case works, soon, expired, revoked }
     var daysLeft: Int { Int(expires.timeIntervalSinceNow / 86400) }
     var state: State { revoked ? .revoked : expires < Date() ? .expired : daysLeft < 14 ? .soon : .works }
+    var oneID: Bool { !appID.hasSuffix("*") }
     var usable: Bool { state == .works || state == .soon }
 
     /// iOS hides the phone's identifier from apps, so only two cases are certain. nil = shows at install time.
@@ -149,34 +150,49 @@ struct SignedApp: Codable, Equatable {
 
 enum Signer {
     static let pulseID = "com.pulsebt.ios"
+    static let storeID = "com.pulsebt.store"
     /// Added to Pulse while signing, so the store can see that it is installed and open it
     static let pulseScheme = "pulsemessenger"
 
     /// Which identifier the app gets under this certificate
     static func bundleID(original: String, wanted: String?, certificate: Certificate) throws -> String {
-        let isPulse = original == pulseID
         let id: String
-        if certificate.appID == "*" {
+        if certificate.appID == "*" || certificate.oneID {
+            // With one ID in the profile the app keeps its own bundle ID, and only the signed rights carry the profile's
             id = wanted ?? original
-        } else if certificate.appID.hasSuffix(".*") {
+        } else {
             let base = String(certificate.appID.dropLast(1))
             let want = wanted ?? original
             id = want.hasPrefix(base) ? want : base + (want.split(separator: ".").last.map(String.init) ?? "app")
-        } else {
-            guard isPulse else {
-                throw Problem("Твой сертификат рассчитан на одно приложение. Второе встало бы на место Pulse")
-            }
-            id = certificate.appID
         }
         guard id != Bundle.main.bundleIdentifier else {
-            throw Problem("С этим ID приложение встанет на место Pulse Store. Нужен сертификат для нескольких приложений")
+            throw Problem("С этим ID приложение встанет на место Pulse Store. Поменяй ID в настройках")
+        }
+        return id
+    }
+
+    /// The identifier in the signed rights. iOS replaces an installed app only when it stays the same
+    static func fullID(_ certificate: Certificate, bundleID: String) -> String {
+        certificate.prefix + "." + (certificate.oneID ? certificate.appID : bundleID)
+    }
+
+    /// The store updates itself under the ID it is installed with
+    static func ownBundleID(_ certificate: Certificate) throws -> String {
+        let id = Bundle.main.bundleIdentifier ?? storeID
+        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let info = try? Certificate.read(profile: Data(contentsOf: url)),
+           let now = (info["Entitlements"] as? [String: Any])?["application-identifier"] as? String, let dot = now.firstIndex(of: ".") {
+            let current = now.hasSuffix("*") ? now[..<dot] + "." + id : now[...]
+            guard current == fullID(certificate, bundleID: id) else {
+                throw Problem("Pulse Store подписан другим сертификатом. Выбери в сторе тот же, иначе iPhone не поставит обновление поверх")
+            }
         }
         return id
     }
 
     static func entitlements(_ certificate: Certificate, bundleID: String) throws -> Data {
         var rights = try Certificate.read(profile: certificate.profile)["Entitlements"] as? [String: Any] ?? [:]
-        let full = certificate.prefix + "." + bundleID
+        let full = fullID(certificate, bundleID: bundleID)
         rights["application-identifier"] = full
         if let groups = rights["keychain-access-groups"] as? [String] {
             var seen = Set<String>()
@@ -185,7 +201,7 @@ enum Signer {
         return try PropertyListSerialization.data(fromPropertyList: rights, format: .xml, options: 0)
     }
 
-    static func sign(ipa: URL, certificate: Certificate, wantedID: String?, output: URL) throws -> SignedApp {
+    static func sign(ipa: URL, certificate: Certificate, wantedID: String?, output: URL, replacingStore: Bool = false) throws -> SignedApp {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("sign-" + UUID().uuidString)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -207,7 +223,9 @@ enum Signer {
         default: throw Problem("В IPA нет программы для iPhone")
         }
 
-        let id = try bundleID(original: original, wanted: original == pulseID ? wantedID : nil, certificate: certificate)
+        guard !replacingStore || original == storeID else { throw Problem("В этом релизе не Pulse Store") }
+        let id = replacingStore ? try ownBundleID(certificate)
+            : try bundleID(original: original, wanted: original == pulseID ? wantedID : nil, certificate: certificate)
         if original == pulseID {
             var types = info["CFBundleURLTypes"] as? [[String: Any]] ?? []
             types.append(["CFBundleURLName": pulseID, "CFBundleURLSchemes": [pulseScheme]])

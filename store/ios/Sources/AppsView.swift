@@ -8,8 +8,8 @@ struct AppIcon: View {
         RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).fill(brand.fill)
             .frame(width: size, height: size)
             .overlay {
-                if source.isPulse {
-                    Image("Pulse").resizable().clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
+                if source.isPulse || source.isStore {
+                    Image(source.isPulse ? "Pulse" : "Store").resizable().clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
                 } else {
                     Text(source.title.prefix(1).uppercased()).font(.system(size: size * 0.46, weight: .semibold)).foregroundColor(.white)
                 }
@@ -34,10 +34,15 @@ struct AppsView: View {
 
     var body: some View {
         certificateNotice
+        if source.isPulse, let new = catalog.latest(.store), Release.isNewer(new.version, than: Catalog.storeVersion ?? "0") {
+            Panel {
+                Button { panel = .store } label: { Row(icon: "arrow.down.circle", title: "Вышел Pulse Store \(new.version)", note: "Обновить стор") { Next() } }
+            }.buttonStyle(.plain)
+        }
         VStack(spacing: 5) {
             AppIcon(source: source).padding(.bottom, 10)
             Text(source.title).font(.title.weight(.bold))
-            Text(source.isPulse ? "Мессенджер для своих" : source.repo).foregroundColor(.quiet)
+            Text(source.isPulse ? "Мессенджер для своих" : source.isStore ? "Этот стор" : source.repo).foregroundColor(.quiet)
             Text(versionLine).font(.subheadline).foregroundColor(.quiet)
         }
         .multilineTextAlignment(.center)
@@ -80,6 +85,7 @@ struct AppsView: View {
     @ViewBuilder private var button: some View {
         if installer.target == source.id, let phase = installer.phase {
             InstallProgress(phase: phase)
+            if source.isStore { Text("В конце Pulse Store закроется сам. Потом открой его снова.").font(.footnote).foregroundColor(.quiet).multilineTextAlignment(.center) }
         } else if vault.active?.usable != true {
             BigButton(title: vault.active == nil ? "Добавить сертификат" : "Заменить сертификат") { panel = .add }
         } else if let release {
@@ -210,7 +216,7 @@ struct SourcesView: View {
     }
 }
 
-private struct SourceAppView: View {
+struct SourceAppView: View {
     let source: Source
     @EnvironmentObject private var installer: Installer
     @State private var panel: Panels?

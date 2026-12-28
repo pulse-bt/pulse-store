@@ -141,6 +141,7 @@ final class Installer: ObservableObject {
         if pulseInstalled, target == Source.pulse.id, phase == .finishing { finish() }
     }
     func installedVersion(_ source: Source) -> String? {
+        if source.isStore { return Catalog.storeVersion }
         if source.isPulse && !pulseInstalled { return nil }
         return settings.string(forKey: "installed." + source.id)
     }
@@ -151,10 +152,12 @@ final class Installer: ObservableObject {
     }
 
     func install(_ source: Source, _ release: Release, catalog: Catalog, vault: Vault) {
+        var signedID: String?
         run(source.id, vault: vault) { certificate in
+            if source.isPulse { self.keepOldID(certificate) }
             let wanted = source.isPulse ? self.settings.string(forKey: "pulseID") : nil
             let kept = Self.keptFile(source, release, certificate, wanted)
-            if let app = Self.kept(kept) { return app }
+            if let app = Self.kept(kept) { signedID = app.bundleID; return app }
             self.phase = .working("Скачиваем…", 0)
             let me = self.attempt
             let ipa = try await catalog.download(source, release) { value in
@@ -162,7 +165,8 @@ final class Installer: ObservableObject {
                     if me == self.attempt, case .working("Скачиваем…", _) = self.phase { self.phase = .working("Скачиваем…", value * 0.8) }
                 }
             }
-            let app = try await self.sign(ipa, certificate, wanted, to: kept)
+            let app = try await self.sign(ipa, certificate, wanted, to: kept, replacingStore: source.isStore)
+            signedID = app.bundleID
             if self.settings.bool(forKey: "keepSigned") {
                 try? JSONEncoder().encode([app.bundleID, app.version, app.title]).write(to: kept.appendingPathExtension("json"))
             }
@@ -170,7 +174,14 @@ final class Installer: ObservableObject {
         } done: {
             self.settings.set(release.version, forKey: "installed." + source.id)
             self.settings.set(vault.active?.team, forKey: "team." + source.id)
+            self.settings.set(signedID, forKey: "bundle." + source.id)
         }
+    }
+
+    /// Up to 1.0.1 Pulse took the ID from a one-ID certificate. It has to stay, or iOS would add a second Pulse without the chats
+    private func keepOldID(_ certificate: Certificate) {
+        guard certificate.oneID, installedVersion(.pulse) != nil, settings.string(forKey: "bundle." + Source.pulse.id) == nil else { return }
+        settings.set(certificate.appID, forKey: "pulseID")
     }
 
     func installFile(_ url: URL, vault: Vault) {
@@ -184,10 +195,10 @@ final class Installer: ObservableObject {
         } done: {}
     }
 
-    private func sign(_ ipa: URL, _ certificate: Certificate, _ wanted: String?, to output: URL) async throws -> SignedApp {
+    private func sign(_ ipa: URL, _ certificate: Certificate, _ wanted: String?, to output: URL, replacingStore: Bool = false) async throws -> SignedApp {
         phase = .working("Подписываем…", 0.85)
         return try await Task.detached(priority: .userInitiated) {
-            try Signer.sign(ipa: ipa, certificate: certificate, wantedID: wanted, output: output)
+            try Signer.sign(ipa: ipa, certificate: certificate, wantedID: wanted, output: output, replacingStore: replacingStore)
         }.value
     }
 

@@ -23,8 +23,13 @@ final class StoreTests: XCTestCase {
     func testIdentifiers() throws {
         let any = try certificate(), one = try certificate("modern.p12", "explicit.mobileprovision")
         XCTAssertEqual(try Signer.bundleID(original: Signer.pulseID, wanted: "com.a.b", certificate: any), "com.a.b")
-        XCTAssertEqual(try Signer.bundleID(original: Signer.pulseID, wanted: "com.a.b", certificate: one), Signer.pulseID)
-        XCTAssertThrowsError(try Signer.bundleID(original: "com.other", wanted: nil, certificate: one))
+        XCTAssertEqual(try Signer.bundleID(original: Signer.pulseID, wanted: "com.a.b", certificate: one), "com.a.b")
+        // One ID in the profile: apps keep their own, the signed rights carry the profile's
+        XCTAssertEqual(try Signer.bundleID(original: "com.other", wanted: nil, certificate: one), "com.other")
+        let rights = try PropertyListSerialization.propertyList(from: Signer.entitlements(one, bundleID: "com.other"), format: nil) as? [String: Any]
+        XCTAssertEqual(rights?["application-identifier"] as? String, one.prefix + "." + one.appID)
+        XCTAssertEqual(Signer.fullID(any, bundleID: "com.other"), any.prefix + ".com.other")
+        XCTAssertEqual(try Signer.ownBundleID(any), Bundle.main.bundleIdentifier)
         XCTAssertThrowsError(try Signer.bundleID(original: Bundle.main.bundleIdentifier!, wanted: nil, certificate: any))
     }
 
@@ -35,6 +40,8 @@ final class StoreTests: XCTestCase {
          {"tag_name":"v7.0.0","draft":false,"prerelease":true,"body":null,"assets":[]}]
         """
         XCTAssertEqual(Release.parse(Data(json.utf8)).map(\.version), ["6.10.0", "6.0.0"])
+        let mixed = json.replacingOccurrences(of: "v6.0.0", with: "store-v1.1.0")
+        XCTAssertEqual(Release.parse(Data(mixed.utf8), tag: "store-v").map(\.version), ["1.1.0"])
         XCTAssertEqual(Source.parse(" https://github.com/a/b-c/releases ")?.repo, "a/b-c")
         XCTAssertNil(Source.parse("https://github.com/a/..")); XCTAssertNil(Source.parse("hello"))
     }
@@ -47,6 +54,7 @@ final class StoreTests: XCTestCase {
         let app = try Signer.sign(ipa: ipa, certificate: certificate("legacy.p12"), wantedID: "com.test.pulse", output: out)
         XCTAssertEqual(app.bundleID, "com.test.pulse"); XCTAssertEqual(app.title, "Pulse"); XCTAssertEqual(app.version, "6.0.0")
         XCTAssertFalse(FileManager.default.fileExists(atPath: out.path + ".key"))
+        XCTAssertThrowsError(try Signer.sign(ipa: ipa, certificate: certificate(), wantedID: nil, output: out, replacingStore: true))
         XCTAssertThrowsError(try Signer.sign(ipa: Bundle(for: Self.self).bundleURL.appendingPathComponent("Fixtures/ca.pem"), certificate: certificate(), wantedID: nil, output: out))
 
         let whole = try Data(contentsOf: out)

@@ -87,7 +87,7 @@ jobs:
           shot() { NAME=$1; shift; xcrun simctl terminate "$SIM" com.pulsebt.store || true
             xcrun simctl launch "$SIM" com.pulsebt.store "$@"; sleep 6; xcrun simctl io "$SIM" screenshot "shots/$NAME.png"; }
           shot apps -theme light; shot certificates -shotTab certificates -theme light
-          shot settings -shotTab settings -theme dark; shot add -shotPanel add -theme light; shot sources -shotPanel sources -theme dark
+          shot settings -shotTab settings -theme dark; shot add -shotPanel add -theme light; shot sources -shotPanel sources -theme dark; shot store -shotPanel store -theme light
 
       - uses: actions/upload-artifact@v4
         if: always()

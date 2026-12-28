@@ -45,7 +45,7 @@ enum Tab: String, CaseIterable {
 }
 
 enum Panels: String, Identifiable {
-    case add, versions, sources, ownFile, appID, help
+    case add, versions, sources, ownFile, appID, help, store
     var id: String { rawValue }
 }
 
@@ -82,6 +82,7 @@ struct RootView: View {
             case .ownFile: OwnFileView()
             case .appID: AppIDView()
             case .help: HelpView()
+            case .store: SourceAppView(source: .store)
             }
         }
         .alert("Не получилось", isPresented: Binding(get: { installer.problem != nil && panel == nil }, set: { if !$0 { installer.problem = nil } })) {

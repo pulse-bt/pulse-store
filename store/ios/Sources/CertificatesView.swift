@@ -22,8 +22,8 @@ struct CertificatesView: View {
                 Row(icon: "iphone", title: "Этот iPhone", note: current.coversThisPhone == nil ? "Точно станет ясно при установке" : nil) {
                     Text(current.coversThisPhone == nil ? "" : "Подходит").font(.subheadline).foregroundColor(.quiet)
                 }
-                Row(icon: "square.grid.2x2", title: "Приложения", note: current.appID.hasSuffix("*") ? nil : current.appID) {
-                    Text(current.appID.hasSuffix("*") ? "Любые" : "Только одно").font(.subheadline).foregroundColor(.quiet)
+                Row(icon: "square.grid.2x2", title: "Приложения", note: current.oneID ? "ID в сертификате: \(current.appID)" : nil) {
+                    Text("Любые").font(.subheadline).foregroundColor(.quiet)
                 }
                 Row(icon: "bell", title: "Уведомления push", note: current.push ? nil : "Сертификат их не поддерживает") {
                     Text(current.push ? "Есть" : "Нет").font(.subheadline).foregroundColor(.quiet)
@@ -32,6 +32,10 @@ struct CertificatesView: View {
                     Row(icon: "arrow.triangle.2.circlepath", title: vault.checking ? "Спрашиваем Apple…" : "Проверить сейчас", note: message ?? "Не отозван ли")
                 }.disabled(vault.checking)
             }.buttonStyle(.plain)
+            if current.oneID {
+                Text("В сертификате один ID, поэтому у всех приложений с ним общее хранилище ключей и паролей. Ставь только те, которым доверяешь.")
+                    .font(.footnote).foregroundColor(.quiet).padding(.horizontal, 8)
+            }
             BigButton(title: current.state == .works ? "Добавить ещё один" : "Заменить сертификат", soft: current.state == .works) { panel = .add }
             VStack(spacing: 12) {
                 Panel(title: "Безопасность") {

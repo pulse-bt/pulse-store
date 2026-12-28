@@ -7,9 +7,12 @@ struct Source: Codable, Identifiable, Equatable, Hashable {
     let repo: String
     var id: String { repo.lowercased() }
     var isPulse: Bool { self == .pulse }
-    var title: String { isPulse ? "Pulse" : repo.split(separator: "/").last.map(String.init) ?? repo }
+    var isStore: Bool { self == .store }
+    var title: String { isPulse ? "Pulse" : isStore ? "Pulse Store" : repo.split(separator: "/").last.map(String.init) ?? repo }
     /// Messenger releases stay here: installed Pulse versions look for updates at this address
     static let pulse = Source(repo: "zajnudinovabdulmazid-code/pulse-bt-messenger")
+    /// The store itself: releases tagged store-v1.2.3
+    static let store = Source(repo: "zajnudinovabdulmazid-code/pulse")
 
     static func parse(_ text: String) -> Source? {
         var path = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,7 +37,7 @@ struct Release: Equatable, Identifiable {
 
     static func isNewer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
 
-    static func parse(_ data: Data) -> [Release] {
+    static func parse(_ data: Data, tag start: String = "v") -> [Release] {
         struct Item: Decodable {
             struct Asset: Decodable { let name: String; let size: Int; let digest: String?; let browser_download_url: URL }
             let tag_name: String, body: String?, draft: Bool, prerelease: Bool, assets: [Asset]
@@ -44,8 +47,9 @@ struct Release: Equatable, Identifiable {
             guard !item.draft, !item.prerelease, let ipa = item.assets.first(where: { $0.name.lowercased().hasSuffix(".ipa") }),
                   ipa.browser_download_url.scheme == "https" else { return nil }
             let tag = item.tag_name
+            guard start == "v" || tag.hasPrefix(start) else { return nil }
             let digest = ipa.digest.flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil }
-            return Release(version: tag.first == "v" ? String(tag.dropFirst()) : tag, notes: item.body ?? "",
+            return Release(version: tag.hasPrefix(start) ? String(tag.dropFirst(start.count)) : tag, notes: item.body ?? "",
                            file: ipa.browser_download_url, size: ipa.size, sha256: digest)
         }.sorted { isNewer($0.version, than: $1.version) }
     }
@@ -71,16 +75,17 @@ final class Catalog: ObservableObject {
 
     init() {
         let saved = UserDefaults.standard.data(forKey: "sources").flatMap { try? JSONDecoder().decode([Source].self, from: $0) } ?? []
-        sources = [.pulse] + saved
-        for source in sources {
-            if let data = UserDefaults.standard.data(forKey: "releases." + source.id) { releases[source.id] = Release.parse(data) }
+        sources = [.pulse] + saved.filter { !$0.isStore }
+        for source in sources + [.store] {
+            if let data = UserDefaults.standard.data(forKey: "releases." + source.id) { releases[source.id] = Self.parse(data, source) }
         }
     }
 
+    private static func parse(_ data: Data, _ source: Source) -> [Release] { Release.parse(data, tag: source.isStore ? "store-v" : "v") }
     func latest(_ source: Source) -> Release? { releases[source.id]?.first }
 
     func refresh() async {
-        for source in sources { try? await load(source) }
+        for source in sources + [.store] { try? await load(source) }
     }
 
     func load(_ source: Source) async throws {
@@ -91,7 +96,7 @@ final class Catalog: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: call)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200 else { throw Problem(code == 404 ? "Такого репозитория нет" : "GitHub не ответил, попробуй позже") }
-            releases[source.id] = Release.parse(data)
+            releases[source.id] = Self.parse(data, source)
             failed.remove(source.id)
             UserDefaults.standard.set(data, forKey: "releases." + source.id)
         } catch {
@@ -102,7 +107,7 @@ final class Catalog: ObservableObject {
 
     func add(_ text: String) async throws {
         guard let source = Source.parse(text) else { throw Problem("Нужна ссылка вида github.com/автор/приложение") }
-        guard !sources.contains(where: { $0.id == source.id }) else { throw Problem("Этот источник уже добавлен") }
+        guard !(sources + [.store]).contains(where: { $0.id == source.id }) else { throw Problem("Этот источник уже добавлен") }
         try await load(source)
         guard latest(source) != nil else {
             forget(source)
@@ -180,17 +185,22 @@ final class Catalog: ObservableObject {
     func lookForUpdates(notify: Bool) async {
         await refresh()
         let settings = UserDefaults.standard
-        guard let release = latest(.pulse), let have = settings.string(forKey: "installed." + Source.pulse.id),
-              Release.isNewer(release.version, than: have) else { return }
-        if settings.object(forKey: "autoDownload") as? Bool ?? true {
-            _ = try? await download(.pulse, release, wifiOnly: settings.object(forKey: "wifiOnly") as? Bool ?? true)
+        let pulse = settings.string(forKey: "installed." + Source.pulse.id)
+        for (source, have) in [(Source.pulse, pulse), (.store, Self.storeVersion)] {
+            guard let have, let release = latest(source), Release.isNewer(release.version, than: have) else { continue }
+            if settings.object(forKey: "autoDownload") as? Bool ?? true {
+                _ = try? await download(source, release, wifiOnly: settings.object(forKey: "wifiOnly") as? Bool ?? true)
+            }
+            let key = source.isStore ? "notified.store" : "notified"
+            guard notify, settings.object(forKey: "notify") as? Bool ?? false, settings.string(forKey: key) != release.version else { continue }
+            settings.set(release.version, forKey: key)
+            let note = UNMutableNotificationContent()
+            note.title = "Вышел \(source.title) \(release.version)"
+            note.body = "Открой Pulse Store, чтобы обновить"
+            note.sound = .default
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: note, trigger: nil))
         }
-        guard notify, settings.object(forKey: "notify") as? Bool ?? false, settings.string(forKey: "notified") != release.version else { return }
-        settings.set(release.version, forKey: "notified")
-        let note = UNMutableNotificationContent()
-        note.title = "Вышел Pulse \(release.version)"
-        note.body = "Открой Pulse Store, чтобы обновить"
-        note.sound = .default
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "update", content: note, trigger: nil))
     }
+
+    static var storeVersion: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
 }
