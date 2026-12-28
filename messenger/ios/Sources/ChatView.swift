@@ -82,7 +82,10 @@ struct ChatView: View {
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .onAppear {
-                DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) }
+                // Rows get their real height only once drawn, so the first jump can stop short
+                for wait in [0, 0.15, 0.4] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { proxy.scrollTo("end", anchor: .bottom) }
+                }
             }
             .onChange(of: mesh.messagesByChat[chatId]?.last?.id) { _ in
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) }

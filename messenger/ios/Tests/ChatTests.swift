@@ -82,7 +82,7 @@ final class ChatTests: XCTestCase {
         try await shot(NavigationStack { ChatView(chatId: chat) }.environmentObject(mesh).environmentObject(auth), "chat")
         try await shot(NavigationStack { ChatView(chatId: MeshManager.savedId) }.environmentObject(mesh).environmentObject(auth), "saved")
         try await shot(RootView().environmentObject(mesh).environmentObject(auth), "list")
-        mesh.extraUsernames = ["admin", "creator", "dev", "official", "owner", "pulse", "support"]
+        try await wait("доп. юзы") { mesh.loadExtraNames(); return mesh.extraUsernames.count == 7 }
         try await shot(NavigationStack { MyProfileView() }.environmentObject(mesh).environmentObject(auth), "profile")
         try await shot(LazyVGrid(columns: [GridItem(), GridItem()]) { ForEach(Sticker.all.indices, id: \.self) { StickerView(index: $0) } }, "stickers")
 
