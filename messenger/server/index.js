@@ -167,6 +167,82 @@ function pushMessages(ws, rows) {
   }
 }
 
+// --- Videos and files: 1 MB pieces, encrypted on the phone with a one-time key the server never sees ---
+const FILES_DIR = process.env.FILES_DIR || "/data/files";
+const MAX_PIECE = 1024 * 1024 + 28; // plus nonce and tag
+const MAX_PIECES = 100;
+const USER_QUOTA = Number(process.env.FILES_USER_QUOTA || 1024 ** 3);
+const MIN_FREE = Number(process.env.FILES_MIN_FREE || 3 * 1024 ** 3); // the database must never run out of space
+
+function readPiece(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_PIECE) {
+        req.pause();
+        return reject(new HttpError(413, "Слишком большой файл"));
+      }
+      chunks.push(c);
+    });
+    req.on("error", reject);
+    req.on("aborted", () => reject(new HttpError(400, "Соединение прервано")));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+async function handleFile(req, res, session, id, index) {
+  const dir = path.join(FILES_DIR, id);
+  if (req.method === "DELETE" && index === undefined) {
+    // The id is random and travels only inside the encrypted message, so whoever knows it took part in the chat
+    await pool.query("DELETE FROM files WHERE id = $1", [id]);
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    return sendJson(res, 200, { ok: true });
+  }
+  if (index === undefined || index >= MAX_PIECES) return sendJson(res, 400, { error: "Bad request" });
+  const piece = path.join(dir, String(index));
+  if (req.method === "GET") {
+    let data;
+    try {
+      data = await fs.promises.readFile(piece);
+    } catch (e) {
+      if (e.code === "ENOENT") return sendJson(res, 404, { error: "Файл больше не хранится" });
+      throw e;
+    }
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, "Cache-Control": "no-store" });
+    return res.end(data);
+  }
+  if (req.method !== "PUT") return sendJson(res, 405, { error: "Bad request" });
+  const data = await readPiece(req);
+  if (data.length < 28) return sendJson(res, 400, { error: "Bad request" });
+  const disk = await fs.promises.statfs(FILES_DIR);
+  if (disk.bavail * disk.bsize < MIN_FREE) return sendJson(res, 507, { error: "На сервере закончилось место" });
+  const used = await pool.query("SELECT COALESCE(SUM(size), 0)::BIGINT AS n FROM files WHERE owner = $1", [session.id]);
+  if (Number(used.rows[0].n) + data.length > USER_QUOTA) return sendJson(res, 413, { error: "Слишком много файлов ждут получателей. Попробуй позже" });
+  await pool.query("INSERT INTO files (id, owner) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [id, session.id]);
+  const mine = await pool.query("SELECT 1 FROM files WHERE id = $1 AND owner = $2", [id, session.id]);
+  if (mine.rows.length === 0) return sendJson(res, 403, { error: "Forbidden" });
+  await fs.promises.mkdir(dir, { recursive: true });
+  const before = await fs.promises.stat(piece).then((f) => f.size, () => 0); // a repeated piece replaces the old one
+  const temp = `${piece}.${crypto.randomBytes(4).toString("hex")}`;
+  await fs.promises.writeFile(temp, data);
+  await fs.promises.rename(temp, piece);
+  await pool.query("UPDATE files SET size = size + $2 WHERE id = $1", [id, data.length - before]);
+  return sendJson(res, 200, { ok: true });
+}
+
+// Kept a day longer than messages, so a file never disappears before the message about it
+async function dropOldFiles() {
+  const days = Number(process.env.UNDELIVERED_DAYS || 7) + Number(process.env.FILES_EXTRA_DAYS || 1);
+  await pool.query("DELETE FROM files WHERE created_at < NOW() - make_interval(secs => $1)", [days * 86400]);
+  const known = new Set((await pool.query("SELECT id FROM files")).rows.map((f) => f.id));
+  for (const name of await fs.promises.readdir(FILES_DIR)) {
+    if (known.has(name) || !/^[0-9a-f-]{36}$/.test(name)) continue;
+    await fs.promises.rm(path.join(FILES_DIR, name), { recursive: true, force: true });
+  }
+}
+
 // --- Push to iPhones through Apple. Apple sees only "Новое сообщение": no text and no sender. ---
 // Every signing team needs its own key, stored as <TEAM>_<KEY ID>.p8
 const APNS_DIR = process.env.APNS_DIR || "/run/apns";
@@ -319,7 +395,10 @@ async function dropUndelivered() {
   await pool.query("DELETE FROM receipts WHERE created_at < NOW() - INTERVAL '30 days'");
   if (q.rows.length > 0) console.log(`Removed ${q.rows.length} undelivered messages`);
 }
-const sweep = () => dropUndelivered().catch((e) => console.error("Cleanup error:", e.message));
+const sweep = async () => {
+  await dropUndelivered().catch((e) => console.error("Cleanup error:", e.message));
+  await dropOldFiles().catch((e) => console.error("Files cleanup error:", e.message));
+};
 
 function sendJson(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json" });
@@ -369,6 +448,12 @@ async function initDB() {
       to_user TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS files (
+      id TEXT PRIMARY KEY,
+      owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      size BIGINT DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS push_tokens (
       token TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -401,7 +486,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/health") {
-      return sendJson(res, 200, { status: "ok", version: "4.4.0", smtp: !!mailer, online: clients.size });
+      return sendJson(res, 200, { status: "ok", version: "4.5.0", smtp: !!mailer, online: clients.size });
     }
 
     // Pulse Store: iOS installs only through a manifest fetched over HTTPS. The app itself is
@@ -666,6 +751,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, supported: apnsKeys.has(team) });
     }
 
+    // PUT and GET /api/files/:id/:piece, DELETE /api/files/:id
+    const file = url.pathname.match(/^\/api\/files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(\d{1,3}))?$/);
+    if (file) {
+      if (!session) return sendJson(res, 401, { error: "Unauthorized" });
+      return await handleFile(req, res, session, file[1], file[2] === undefined ? undefined : Number(file[2]));
+    }
+
     // POST /api/messages/send — stored before the reply; "delivered" arrives later as an ack event
     if (req.method === "POST" && url.pathname === "/api/messages/send") {
       if (!session) return sendJson(res, 401, { error: "Unauthorized" });
@@ -803,6 +895,7 @@ process.on("unhandledRejection", (e) => console.error("Unhandled rejection:", e 
 pool.on("error", (e) => console.error("DB pool error:", e.message));
 
 initDB().then(() => {
+  fs.mkdirSync(FILES_DIR, { recursive: true });
   sweep();
   setInterval(sweep, Number(process.env.SWEEP_MS || 3600_000)).unref();
   server.listen(PORT, () => console.log(`Pulse Online Server v4.0 listening on :${PORT}`));

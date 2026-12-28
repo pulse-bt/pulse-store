@@ -18,6 +18,7 @@ services:
       TRUST_PROXY: 172.31.250.2
     volumes:
       - ./apns:/run/apns:ro
+      - pulse_files:/data/files
     networks:
       default:
       edge:
@@ -30,5 +31,6 @@ networks:
         - subnet: 172.31.250.0/24
 
 volumes:
+  pulse_files:
   caddy_data:
   caddy_config:
