@@ -1,6 +1,6 @@
 # Pulse Store – установка Pulse
 
-Приложение для iPhone и Android. На Android оно скачивает [Pulse](https://github.com/pulse-bt/pulse), ставит и обновляет, сертификаты не нужны. На iPhone приложение, которое скачивает [Pulse](https://github.com/pulse-bt/pulse), подписывает его твоим сертификатом прямо на телефоне и ставит. Так же ставит свои IPA и приложения из релизов на GitHub.
+Ставит и обновляет [Pulse](https://github.com/pulse-bt/pulse) на iPhone и Android. На iPhone подписывает его твоим сертификатом прямо на телефоне, на Android сертификаты не нужны. Так же ставит свои файлы и приложения из релизов на GitHub.
 
 [![Версия](https://img.shields.io/github/v/release/pulse-bt/pulse-store?label=версия&color=5865b8)](https://github.com/pulse-bt/pulse-store/releases)
 [![Сборка](https://github.com/pulse-bt/pulse-store/actions/workflows/build.yml/badge.svg)](https://github.com/pulse-bt/pulse-store/actions/workflows/build.yml)
