@@ -109,6 +109,11 @@ final class VoiceAndNotifyManager: NSObject, ObservableObject, AVAudioPlayerDele
         }
     }
 
+    func stopPlaying() {
+        player?.stop()
+        playingMessageId = nil
+    }
+
     func playAudio(_ data: Data, messageId: String) {
         if playingMessageId == messageId {
             player?.stop()

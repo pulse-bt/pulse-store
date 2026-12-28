@@ -105,7 +105,7 @@ struct ChatsView: View {
                 ForEach(people) { user in
                     Button { profileUser = user } label: { personRow(user) }.buttonStyle(.plain).plainRow()
                 }
-            } else if rooms.isEmpty {
+            } else if !rooms.contains(where: { $0.id != MeshManager.savedId }) {
                 VStack(spacing: 10) {
                     Text("Здесь появятся чаты").font(.title2.weight(.semibold)).foregroundColor(.ink)
                     Text("Найди человека по @имени и напиши ему").foregroundColor(.quiet)
@@ -118,7 +118,7 @@ struct ChatsView: View {
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-                .padding(.top, 120)
+                .padding(.top, 90)
                 .plainRow()
             }
             Color.clear.frame(height: 70).plainRow()
@@ -223,7 +223,9 @@ struct ChatRow: View {
         let unread = room.unread ?? 0
         let last = mesh.messagesByChat[room.id]?.last
         HStack(spacing: 14) {
-            Avatar(name: profile?.display_name ?? room.title, tone: tone, photo: profile?.avatarImageData, isOnline: profile?.isOnlineNow ?? false)
+            if room.id == MeshManager.savedId { SavedAvatar() } else {
+                Avatar(name: profile?.display_name ?? room.title, tone: tone, photo: profile?.avatarImageData, isOnline: profile?.isOnlineNow ?? false)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(profile?.display_name ?? room.title)
@@ -233,7 +235,7 @@ struct ChatRow: View {
                     }
                     Spacer(minLength: 8)
                     if let last = last {
-                        if last.isFromMe { StatusMark(status: last.status, color: .quiet) }
+                        if last.isFromMe && user != nil { StatusMark(status: last.status, color: .quiet) }
                         Text(When.short(last.timestamp)).font(.footnote).foregroundColor(.quiet)
                     }
                 }
@@ -263,7 +265,7 @@ struct ChatRow: View {
         if let draft = room.draft, !draft.isEmpty {
             return Text("Черновик: ").foregroundColor(.danger) + Text(draft).foregroundColor(.quiet)
         }
-        return Text(last?.text ?? "Нет сообщений").foregroundColor(.quiet)
+        return Text(last?.text ?? (room.id == MeshManager.savedId ? "Видишь только ты" : "Нет сообщений")).foregroundColor(.quiet)
     }
 }
 

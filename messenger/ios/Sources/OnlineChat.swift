@@ -3,7 +3,7 @@ import UIKit
 
 /// What travels inside an end-to-end encrypted "E2E2:" payload. Shared with Android.
 struct Envelope: Codable {
-    var k: String              // text, photo, voice, read, edit, del, react
+    var k: String              // text, photo, voice, video, circle, file, sticker, read, edit, del, react
     var x: String? = nil       // text, or the emoji of a reaction
     var d: String? = nil       // base64 media
     var r: String? = nil       // id of the message this one refers to
@@ -13,6 +13,9 @@ struct Envelope: Codable {
     var dur: Double? = nil
     var w: [Int]? = nil        // waveform, 0...100
     var fwd: String? = nil     // original author of a forwarded message
+    var f: MediaInfo? = nil    // where the encrypted file is and its key
+    var th: String? = nil      // base64 JPEG preview
+    var s: Int? = nil          // sticker number
 }
 
 /// Edits, reactions and read marks that still have to reach the server.
@@ -43,6 +46,7 @@ extension MeshManager {
     func setupOnlineRelay() {
         onlineRelay.onConnected = { [weak self] in
             self?.resendUnsent()
+            self?.resumeTransfers()
             PushManager.shared.start()
         }
         onlineRelay.onMessageReceived = { [weak self] id, from, body in self?.receiveOnline(id: id, from: from, body: body) }
@@ -93,7 +97,7 @@ extension MeshManager {
         let seconds = (ttl ?? defaultTTL).rawValue
         return ChatMessage(
             id: UUID().uuidString, chatId: chatId, senderId: myId, senderName: myName, text: text,
-            imageData: image, audioData: audio, timestamp: Date(), isFromMe: true, status: .sending,
+            imageData: image, audioData: audio, timestamp: Date(), isFromMe: true, status: chatId == Self.savedId ? .read : .sending,
             ttlSeconds: seconds, expiresAt: seconds > 0 ? Date().addingTimeInterval(TimeInterval(seconds)) : nil
         )
     }
@@ -106,7 +110,7 @@ extension MeshManager {
     /// Ids stay the same on a retry, so the server keeps a single copy.
     private func pump(_ user: String) {
         guard !inFlight.contains(user) else { return }
-        let msg = messagesByChat[Self.onlinePrefix + user]?.first { $0.isFromMe && $0.status == .sending }
+        let msg = messagesByChat[Self.onlinePrefix + user]?.first { $0.isFromMe && $0.status == .sending && !$0.waitsForUpload }
         let item = msg == nil ? outbox.first { $0.to == user } : nil
         guard let id = msg?.id ?? item?.id else { return }
         inFlight.insert(user)
@@ -161,6 +165,9 @@ extension MeshManager {
             if let audio = msg.audioData {
                 env = Envelope(k: "voice", d: audio.base64EncodedString(), dur: msg.duration, w: msg.waveform)
             }
+            if let kind = msg.kind { // versions 6.0 and 6.1 show the text
+                env = Envelope(k: kind, x: "\(msg.text). Обнови Pulse, чтобы открыть", dur: msg.duration, f: msg.file, th: msg.preview?.base64EncodedString(), s: msg.sticker)
+            }
             env.r = msg.replyToId
             env.rt = msg.replyText
             env.ttl = msg.ttlSeconds > 0 ? msg.ttlSeconds : nil
@@ -169,7 +176,8 @@ extension MeshManager {
         }
         // Apps before 6.0 only understand these three formats
         let (prefix, data): (String, Data) = msg.audioData.map { ("E2E_VOICE:", $0) }
-            ?? msg.imageData.map { ("E2E_PHOTO:", $0) } ?? ("E2E:", Data(msg.text.utf8))
+            ?? msg.imageData.map { ("E2E_PHOTO:", $0) }
+            ?? ("E2E:", Data((msg.kind == nil ? msg.text : "\(msg.text). Обнови Pulse, чтобы открыть").utf8))
         return crypto.encryptOnline(data, peerId: user).map { prefix + $0.base64EncodedString() }
     }
 
@@ -191,9 +199,17 @@ extension MeshManager {
     }
 
     func retry(_ msg: ChatMessage) {
+        if msg.file != nil { // the server may have dropped the old copy, so send a new one
+            change(msg.id, in: msg.chatId) {
+                $0.file = $0.file.map { MediaInfo(size: $0.size, name: $0.name, w: $0.w, h: $0.h) }
+                $0.ready = nil
+                if $0.ttlSeconds > 0 { $0.expiresAt = nil }
+            }
+        }
         setStatus(msg.id, .sending)
         if let user = peerUsername(msg.chatId) { profileLoadedAt[user] = nil }
         transmit(msg)
+        message(msg.id, in: msg.chatId).map(upload)
     }
 
     // MARK: Receiving
@@ -260,9 +276,12 @@ extension MeshManager {
             typingUntil[from] = nil
             let media = env.d.flatMap { Data(base64Encoded: $0) }
             let ttl = max(0, env.ttl ?? 0)
+            let file = env.f.flatMap { $0.isValid ? $0 : nil }
+            let known = env.k == "sticker" ? env.s.map(Sticker.all.indices.contains) == true : ["video", "circle", "file"].contains(env.k) && file != nil
+            let title = known ? ChatMessage.title(env.k, file: file, sticker: env.s) : nil
             var msg = ChatMessage(
                 id: id, chatId: chatId, senderId: chatId, senderName: profiles[from]?.display_name ?? "@\(from)",
-                text: env.k == "photo" ? "Фото" : env.k == "voice" ? "Голосовое сообщение" : env.x ?? "",
+                text: env.k == "photo" ? "Фото" : env.k == "voice" ? "Голосовое сообщение" : title ?? env.x ?? "Сообщение из новой версии Pulse. Обнови приложение.",
                 imageData: env.k == "photo" ? media : nil, audioData: env.k == "voice" ? media : nil,
                 timestamp: Date(), isFromMe: false, status: .delivered, ttlSeconds: ttl,
                 expiresAt: ttl > 0 ? Date().addingTimeInterval(TimeInterval(ttl)) : nil
@@ -272,7 +291,17 @@ extension MeshManager {
             msg.duration = env.dur
             msg.waveform = env.w
             msg.forwardedFrom = env.fwd
+            if known {
+                msg.kind = env.k
+                msg.sticker = env.s
+                msg.preview = env.th.flatMap { Data(base64Encoded: $0) }
+                if let file = file, env.k != "sticker" {
+                    msg.file = file
+                    msg.expiresAt = nil // the timer starts when the file is here
+                }
+            }
             deliver(msg, from: from)
+            if wantsAutoDownload(msg) { download(msg) }
         }
         handledIds.insert(id)
         // Confirm only after the message is safely on disk
@@ -310,9 +339,9 @@ extension MeshManager {
 
     func edit(_ msg: ChatMessage, to text: String) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean != msg.text, let user = peerUsername(msg.chatId) else { return }
+        guard !clean.isEmpty, clean != msg.text else { return }
         update(msg.id, in: msg.chatId, fromMe: true) { $0.text = clean; $0.edited = true }
-        sendControl(Envelope(k: "edit", x: clean, r: msg.id), to: user)
+        if let user = peerUsername(msg.chatId) { sendControl(Envelope(k: "edit", x: clean, r: msg.id), to: user) }
     }
 
     func delete(_ msg: ChatMessage, forBoth: Bool) {
@@ -323,16 +352,21 @@ extension MeshManager {
     }
 
     func react(_ emoji: String, to msg: ChatMessage) {
-        guard let user = peerUsername(msg.chatId) else { return }
         let next = msg.reactions?["me"] == emoji ? nil : emoji
         update(msg.id, in: msg.chatId, fromMe: nil) { $0.reactions = Self.merged($0.reactions, "me", next) }
-        sendControl(Envelope(k: "react", x: next ?? "", r: msg.id), to: user)
+        if let user = peerUsername(msg.chatId) { sendControl(Envelope(k: "react", x: next ?? "", r: msg.id), to: user) }
     }
 
     func forward(_ msg: ChatMessage, to chatId: String) {
+        if msg.file != nil {
+            notice = forwardFile(msg, to: chatId)
+            return
+        }
         var copy = onlineMessage(chatId, text: msg.text, image: msg.imageData, audio: msg.audioData, ttl: .off)
         copy.duration = msg.duration
         copy.waveform = msg.waveform
+        copy.kind = msg.kind
+        copy.sticker = msg.sticker
         copy.forwardedFrom = msg.forwardedFrom ?? (msg.isFromMe ? myName : msg.senderName)
         appendMessage(copy)
         transmit(copy)
@@ -354,7 +388,10 @@ extension MeshManager {
         saveHistory()
     }
 
+    func change(_ id: String, in chatId: String, _ edit: (inout ChatMessage) -> Void) { update(id, in: chatId, fromMe: nil, edit) }
+
     private func remove(_ id: String, in chatId: String, fromMe: Bool?) {
+        forget((messagesByChat[chatId] ?? []).filter { $0.id == id && (fromMe == nil || $0.isFromMe == fromMe) })
         messagesByChat[chatId]?.removeAll { $0.id == id && (fromMe == nil || $0.isFromMe == fromMe) }
         refreshPreview(chatId)
         saveHistory()

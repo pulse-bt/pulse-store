@@ -112,7 +112,6 @@ struct CardRow: View {
 // MARK: - Me
 
 struct MyProfileView: View {
-    @ObservedObject private var push = PushManager.shared
     @EnvironmentObject var mesh: MeshManager
     @EnvironmentObject var auth: AuthManager
     @AppStorage("pulse_theme") private var theme = "system"
@@ -132,6 +131,7 @@ struct MyProfileView: View {
                 if auth.isAuthenticated {
                     CardGroup { Button { editing = true } label: { CardRow(title: "Изменить профиль и цвет", icon: "paintpalette") } }
                 }
+                if auth.isAuthenticated && !mesh.extraUsernames.isEmpty { ExtraNames(names: mesh.extraUsernames) }
                 CardGroup {
                     HStack(spacing: 14) {
                         Image(systemName: "circle.lefthalf.filled").frame(width: 24)
@@ -149,18 +149,6 @@ struct MyProfileView: View {
                     toggle("Вибрация", "iphone.radiowaves.left.and.right", $mesh.hapticsEnabled)
                 }
                 if auth.isAuthenticated {
-                    CardGroup {
-                        HStack(spacing: 14) {
-                            Image(systemName: "app.badge").frame(width: 24)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Уведомления, когда Pulse закрыт")
-                                Text(push.state.text).font(.footnote).foregroundColor(.quiet)
-                            }
-                            Spacer()
-                        }
-                        .foregroundColor(.ink).padding(.horizontal, 18).padding(.vertical, 8).frame(minHeight: 48)
-                        .accessibilityElement(children: .combine)
-                    }
                     CardGroup {
                         Button { mesh.exportHistoryData().map { auth.uploadEncryptedBackup(historyData: $0) } } label: {
                             CardRow(title: "Сохранить копию чатов", icon: "icloud.and.arrow.up")
@@ -180,6 +168,7 @@ struct MyProfileView: View {
             .padding(.horizontal, 18).padding(.top, 28).padding(.bottom, 100)
         }
         .background(Color.paper.ignoresSafeArea())
+        .onAppear(perform: mesh.loadExtraNames)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $editing) { EditProfileSheet() }
         .confirmationDialog(auth.isAuthenticated ? "Выйти из аккаунта? Чаты останутся на телефоне и откроются, когда ты войдёшь снова." : "Перейти ко входу?", isPresented: $confirmExit, titleVisibility: .visible) {
@@ -196,6 +185,45 @@ struct MyProfileView: View {
     private func toggle(_ title: String, _ icon: String, _ value: Binding<Bool>) -> some View {
         Toggle(isOn: value) { HStack(spacing: 14) { Image(systemName: icon).frame(width: 24); Text(title) } }
             .tint(Color.brandFill).foregroundColor(.ink).padding(.horizontal, 18).frame(minHeight: 48)
+    }
+}
+
+/// Only for accounts that own more than one name. A tap copies.
+private struct ExtraNames: View {
+    let names: [String]
+    @State private var open = false
+    @State private var copied: String?
+
+    var body: some View {
+        CardGroup {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "at").frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Дополнительные юзы")
+                        Text("\(names.count) шт. По каждому тебя могут найти").font(.footnote).foregroundColor(.quiet)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundColor(.quiet).rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .foregroundColor(.ink).padding(.horizontal, 18).padding(.vertical, 8).frame(minHeight: 48).contentShape(Rectangle())
+            }
+            if open {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(names, id: \.self) { name in
+                        Button {
+                            UIPasteboard.general.string = "@\(name)"
+                            copied = name
+                        } label: {
+                            Text(copied == name ? "Скопировано" : "@\(name)").font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                                .foregroundColor(.brand).frame(maxWidth: .infinity).frame(height: 44)
+                                .background(Color.brand.opacity(0.12), in: Capsule())
+                        }
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+        }
     }
 }
 

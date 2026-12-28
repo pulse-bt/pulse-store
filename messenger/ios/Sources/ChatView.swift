@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import QuickLook
 
 struct ChatView: View {
     @EnvironmentObject var mesh: MeshManager
@@ -12,7 +13,16 @@ struct ChatView: View {
     @State private var forwarding: ChatMessage?
     @State private var deleting: ChatMessage?
     @State private var photo: ChatMessage?
+    @State private var movie: ChatMessage?
+    @State private var document: URL?
     @State private var picking = false
+    @State private var pickingMovie = false
+    @State private var pickedMovie: PhotosPickerItem?
+    @State private var pickingFile = false
+    @State private var shooting = false
+    @State private var circling = false
+    @State private var stickers = false
+    @State private var preparing = false
     @State private var picked: PhotosPickerItem?
     @State private var ttl: TTLOption = .off
     @State private var showPerson = false
@@ -21,6 +31,7 @@ struct ChatView: View {
     @State private var lastTyping = Date.distantPast
     @FocusState private var focused: Bool
 
+    private var saved: Bool { chatId == MeshManager.savedId }
     private var user: String { mesh.peerUsername(chatId) ?? "" }
     private var tone: PersonTone { mesh.tone(user.isEmpty ? chatId : user) }
     private var profile: RemoteUserProfile? { mesh.profiles[user] }
@@ -43,12 +54,13 @@ struct ChatView: View {
                             Text(When.day(msg.timestamp)).font(.footnote.weight(.medium)).foregroundColor(.quiet).padding(.vertical, 14)
                         }
                         Bubble(
-                            msg: msg, tone: tone, isGroup: user.isEmpty,
+                            msg: msg, tone: tone, isGroup: user.isEmpty && !saved,
                             onReply: { replyTo = msg; editing = nil; focused = true },
                             onEdit: { editing = msg; replyTo = nil; text = msg.text; focused = true },
                             onForward: { forwarding = msg },
                             onDelete: { deleting = msg },
                             onPhoto: { photo = msg },
+                            onOpen: { open(msg) },
                             onQuote: { id in withAnimation { proxy.scrollTo(id, anchor: .center) } }
                         )
                         .padding(.top, !newDay && previous?.isFromMe != msg.isFromMe ? 10 : 3)
@@ -58,7 +70,8 @@ struct ChatView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
                 if messages.isEmpty {
-                    Text(searching ? "Ничего не нашлось" : "Напиши первое сообщение")
+                    Text(searching ? "Ничего не нашлось" : saved ? "Сохраняй сюда заметки, фото и файлы. Они остаются на этом телефоне" : "Напиши первое сообщение")
+                        .multilineTextAlignment(.center).padding(.horizontal, 40)
                         .foregroundColor(.quiet).padding(.top, 180)
                 }
                 Color.clear.frame(height: 1).id("end")
@@ -103,6 +116,42 @@ struct ChatView: View {
                 await MainActor.run { mesh.sendPhoto(data, in: chatId, ttl: ttl) }
             }
         }
+        .photosPicker(isPresented: $pickingMovie, selection: $pickedMovie, matching: .videos)
+        .onChange(of: pickedMovie) { item in
+            guard let item = item else { return }
+            pickedMovie = nil
+            preparing = true
+            Task { @MainActor in
+                if let film = try? await item.loadTransferable(type: PickedMovie.self) { await sendMovie(film.url) } else { mesh.notice = "Не удалось открыть видео" }
+                preparing = false
+            }
+        }
+        .sheet(isPresented: $pickingFile) {
+            FilePicker { url in
+                mesh.notice = mesh.sendFile(url, kind: "file", name: url.lastPathComponent, in: chatId, ttl: ttl, replyTo: replyTo)
+                replyTo = nil
+            }
+            .ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $shooting) {
+            CameraPicker { mesh.sendPhoto($0, in: chatId, ttl: ttl) } onMovie: { url in
+                preparing = true
+                Task { @MainActor in
+                    await sendMovie(url)
+                    preparing = false
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $circling) {
+            CircleRecorder(tone: tone) { clip in
+                mesh.notice = mesh.sendFile(clip.url, kind: "circle", name: "circle.mp4", in: chatId, ttl: ttl, replyTo: replyTo, preview: clip.preview, size: clip.size, duration: clip.duration)
+                replyTo = nil
+            }
+        }
+        .fullScreenCover(item: $movie) { msg in if let url = msg.localFile { MovieViewer(url: url) } }
+        .quickLookPreview($document)
+        .alert(mesh.notice ?? "", isPresented: Binding(get: { mesh.notice != nil }, set: { if !$0 { mesh.notice = nil } })) { Button("Понятно") {} }
         .sheet(isPresented: $showPerson) {
             PersonView(username: user, onSearch: { showPerson = false; searching = true }) { showPerson = false }
         }
@@ -126,10 +175,10 @@ struct ChatView: View {
                 Button { dismiss() } label: { GlassIcon(system: "chevron.left", tint: tone.text) }.accessibilityLabel("Назад")
                 Button { if !user.isEmpty { showPerson = true } } label: {
                     HStack(spacing: 10) {
-                        Avatar(name: title, tone: tone, photo: profile?.avatarImageData, size: 34)
+                        if saved { SavedAvatar(size: 34) } else { Avatar(name: title, tone: tone, photo: profile?.avatarImageData, size: 34) }
                         VStack(alignment: .leading, spacing: 0) {
                             Text(title).font(.system(size: 16, weight: .semibold)).foregroundColor(.ink).lineLimit(1)
-                            Text(mesh.typingUntil[user] != nil ? "печатает…" : profile?.statusText ?? "")
+                            Text(mesh.typingUntil[user] != nil ? "печатает…" : saved ? "видишь только ты" : profile?.statusText ?? "")
                                 .font(.system(size: 12)).foregroundColor(mesh.typingUntil[user] != nil ? tone.text : .quiet).lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -179,21 +228,45 @@ struct ChatView: View {
                 .padding(.leading, 16).padding(.trailing, 6).frame(height: 48)
                 .glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
+            if preparing {
+                HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Готовим видео…").font(.footnote).foregroundColor(.ink) }
+                    .padding(.horizontal, 16).frame(height: 36).glass(Capsule())
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 if !mesh.voiceAndNotify.isRecording {
                     Menu {
                         Button { picking = true } label: { Label("Фото", systemImage: "photo") }
+                        Button { pickingMovie = true } label: { Label("Видео", systemImage: "video") }.disabled(preparing)
+                        Button { pickingFile = true } label: { Label("Файл", systemImage: "doc") }
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button { shoot { shooting = true } } label: { Label("Снять", systemImage: "camera") }.disabled(preparing)
+                        }
                         Picker(selection: $ttl) {
                             ForEach(TTLOption.allCases) { Text($0.label).tag($0) }
                         } label: { Label("Самоуничтожение", systemImage: "timer") }
                             .pickerStyle(.menu)
                     } label: { GlassIcon(system: ttl == .off ? "plus" : "timer", tint: tone.text) }
                         .accessibilityLabel("Прикрепить")
-                    TextField(ttl == .off ? "Сообщение" : "Исчезнет через \(ttl.label)", text: $text, axis: .vertical)
-                        .lineLimit(1...6)
-                        .foregroundColor(.ink)
-                        .focused($focused)
-                        .padding(.horizontal, 16).padding(.vertical, 11)
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TextField(ttl == .off ? (saved ? "Заметка" : "Сообщение") : "Исчезнет через \(ttl.label)", text: $text, axis: .vertical)
+                            .lineLimit(1...6)
+                            .foregroundColor(.ink)
+                            .focused($focused)
+                            .padding(.leading, 16).padding(.vertical, 11)
+                        if !canSend && editing == nil {
+                            fieldButton(stickers ? "keyboard" : "face.smiling", "Стикеры") {
+                                withAnimation(.snappy) { stickers.toggle() }
+                                focused = !stickers
+                            }
+                            fieldButton("circle.dashed", "Записать кружок") {
+                                stickers = false
+                                focused = false
+                                mesh.voiceAndNotify.stopPlaying()
+                                circling = true
+                            }
+                        }
+                    }
+                        .padding(.trailing, canSend ? 16 : 4)
                         .frame(minHeight: 44)
                         .glass(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .onChange(of: text) { _ in typing() }
@@ -208,9 +281,51 @@ struct ChatView: View {
                     }
                 }
             }
+            if stickers && !canSend {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 6) {
+                    ForEach(Sticker.all.indices, id: \.self) { index in
+                        Button {
+                            mesh.sendSticker(index, in: chatId, ttl: ttl, replyTo: replyTo)
+                            replyTo = nil
+                            withAnimation(.snappy) { stickers = false }
+                        } label: { StickerView(index: index).frame(maxWidth: 96) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(14)
+                .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .onChange(of: focused) { if $0 { stickers = false } }
+    }
+
+    private func fieldButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: icon).font(.system(size: 19)).foregroundColor(.quiet).frame(width: 40, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(.plain).accessibilityLabel(label)
+    }
+
+    /// Without the permission the system camera is just a black screen
+    private func shoot(_ run: @escaping () -> Void) {
+        AVCaptureDevice.requestAccess(for: .video) { ok in
+            DispatchQueue.main.async { if ok { run() } else { mesh.notice = "Разреши Pulse доступ к камере в настройках iPhone" } }
+        }
+    }
+
+    @MainActor private func sendMovie(_ url: URL) async {
+        let clip = await VideoMaker.compress(url)
+        try? FileManager.default.removeItem(at: url)
+        guard let clip = clip else { return mesh.notice = "Не удалось подготовить видео" }
+        mesh.notice = mesh.sendFile(clip.url, kind: "video", name: "video.mp4", in: chatId, ttl: ttl, replyTo: replyTo, preview: clip.preview, size: clip.size, duration: clip.duration)
+        replyTo = nil
+    }
+
+    private func open(_ msg: ChatMessage) {
+        guard let url = msg.localFile else { return mesh.download(msg) }
+        focused = false
+        if msg.kind == "video" { movie = msg } else { document = url }
     }
 
     private func typing() {
@@ -332,20 +447,23 @@ struct Bubble: View {
     let onForward: () -> Void
     let onDelete: () -> Void
     let onPhoto: () -> Void
+    let onOpen: () -> Void
     let onQuote: (String) -> Void
     @State private var pull: CGFloat = 0
 
     private var main: Color { msg.isFromMe ? .white : .ink }
-    private var soft: Color { msg.isFromMe ? .white.opacity(0.85) : .quiet }
-    private var online: Bool { mesh.peerUsername(msg.chatId) != nil }
+    private var soft: Color { msg.isFromMe && !bare ? .white.opacity(0.85) : .quiet }
+    private var online: Bool { mesh.isRich(msg.chatId) }
+    private var saved: Bool { msg.chatId == MeshManager.savedId }
+    private var bare: Bool { msg.kind == "sticker" || msg.kind == "circle" }
 
     var body: some View {
         HStack(spacing: 0) {
             if msg.isFromMe { Spacer(minLength: 56) }
             VStack(alignment: msg.isFromMe ? .trailing : .leading, spacing: 4) {
                 content
-                    .padding(.horizontal, 13).padding(.vertical, 9)
-                    .background(msg.isFromMe ? tone.fill : Color.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .padding(.horizontal, bare ? 2 : 13).padding(.vertical, bare ? 2 : 9)
+                    .background(bare ? Color.clear : msg.isFromMe ? tone.fill : Color.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .contextMenu { menu }
                 if let reactions = msg.reactions {
@@ -418,6 +536,51 @@ struct Bubble: View {
                 footer.frame(maxWidth: .infinity, alignment: .trailing).frame(width: 222)
             } else if let audio = msg.audioData {
                 voice(audio)
+            } else if msg.kind == "sticker" {
+                StickerView(index: msg.sticker ?? -1).frame(width: 132, height: 132)
+                footer.frame(width: 132, alignment: .trailing)
+            } else if msg.kind == "circle" {
+                CircleMessage(msg: msg)
+                HStack {
+                    Text(msg.lost == true ? "Больше не хранится" : length).font(.system(size: 12)).foregroundColor(.quiet)
+                    Spacer()
+                    footer
+                }
+                .frame(width: 200)
+            } else if msg.kind == "video" {
+                Button(action: onOpen) {
+                    ZStack(alignment: .topLeading) {
+                        Color.black.opacity(0.25)
+                        if let data = msg.preview, let image = AvatarCache.image(data) {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: 236, height: videoHeight).clipped()
+                        }
+                        TransferMark(part: mesh.transfers[msg.id], icon: here ? "play.fill" : msg.lost == true ? "xmark" : "arrow.down")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Text(transferText ?? (here ? length : msg.file?.sizeText ?? "")).font(.system(size: 12, weight: .medium)).foregroundColor(.white)
+                            .padding(.horizontal, 8).frame(height: 24).background(.black.opacity(0.45), in: Capsule()).padding(8)
+                    }
+                    .frame(width: 236, height: videoHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).padding(.horizontal, -7).padding(.top, -3)
+                .accessibilityLabel(here ? "Открыть видео, \(length)" : "Скачать видео")
+                footer.frame(width: 222, alignment: .trailing)
+            } else if msg.kind == "file" {
+                Button(action: onOpen) {
+                    HStack(spacing: 12) {
+                        Image(systemName: here || msg.lost == true || mesh.transfers[msg.id] != nil ? "doc.fill" : "arrow.down").font(.system(size: 17))
+                            .foregroundColor(msg.isFromMe ? tone.fill : .white).frame(width: 42, height: 42)
+                            .background(msg.isFromMe ? Color.white : tone.fill, in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(msg.text).font(.system(size: 16, weight: .medium)).foregroundColor(main).lineLimit(2).truncationMode(.middle)
+                            Text(transferText ?? msg.file?.sizeText ?? "").font(.system(size: 13)).monospacedDigit().foregroundColor(soft)
+                        }
+                    }
+                    .frame(minWidth: 190, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                footer.frame(maxWidth: .infinity, alignment: .trailing).frame(maxWidth: 230)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .lastTextBaseline, spacing: 10) { Text(msg.text).lineLimit(1); footer }
@@ -428,12 +591,23 @@ struct Bubble: View {
         }
     }
 
+    private var here: Bool { msg.localFile != nil }
+    private var length: String { String(format: "%d:%02d", Int((msg.duration ?? 0).rounded()) / 60, Int((msg.duration ?? 0).rounded()) % 60) }
+    private var videoHeight: CGFloat {
+        guard let w = msg.file?.w, let h = msg.file?.h, w > 0, h > 0 else { return 236 }
+        return min(300, max(120, 236 * CGFloat(h) / CGFloat(w)))
+    }
+    private var transferText: String? {
+        if msg.lost == true { return "Больше не хранится" }
+        return mesh.transfers[msg.id].map { "\(msg.isFromMe && msg.ready != true ? "Отправляем" : "Скачиваем"), \(Int($0 * 100))%" }
+    }
+
     private var footer: some View {
         HStack(spacing: 4) {
             if msg.ttlSeconds > 0 { Image(systemName: "timer") }
             if msg.edited == true { Text("изменено") }
             Text(When.time(msg.timestamp))
-            if msg.isFromMe && msg.status != .failed { StatusMark(status: msg.status, color: soft) }
+            if msg.isFromMe && !saved && msg.status != .failed { StatusMark(status: msg.status, color: soft) }
         }
         .font(.system(size: 12)).foregroundColor(soft).fixedSize()
     }
@@ -474,11 +648,12 @@ struct Bubble: View {
             } label: { Label("Реакция", systemImage: "face.smiling") }
             Button(action: onReply) { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
         }
-        if msg.imageData == nil && msg.audioData == nil {
+        if msg.isText {
             Button { UIPasteboard.general.string = msg.text } label: { Label("Скопировать", systemImage: "doc.on.doc") }
             if online && msg.isFromMe && msg.status.rank >= DeliveryStatus.sent.rank { Button(action: onEdit) { Label("Изменить", systemImage: "pencil") } }
         }
-        if online && msg.ttlSeconds == 0 { Button(action: onForward) { Label("Переслать", systemImage: "arrowshape.turn.up.right") } }
+        if let url = msg.localFile { ShareLink(item: url) { Label("Поделиться", systemImage: "square.and.arrow.up") } }
+        if online && msg.ttlSeconds == 0 && (msg.file == nil || here) { Button(action: onForward) { Label("Переслать", systemImage: "arrowshape.turn.up.right") } }
         Button(role: .destructive, action: onDelete) { Label("Удалить", systemImage: "trash") }
     }
 }
@@ -490,14 +665,16 @@ struct ForwardSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(mesh.rooms.filter { mesh.peerUsername($0.id) != nil }) { room in
+            List(mesh.rooms.filter { mesh.isRich($0.id) }) { room in
                 let user = mesh.peerUsername(room.id) ?? ""
                 Button {
                     mesh.forward(msg, to: room.id)
                     dismiss()
                 } label: {
                     HStack(spacing: 12) {
-                        Avatar(name: mesh.profiles[user]?.display_name ?? room.title, tone: mesh.tone(user), photo: mesh.profiles[user]?.avatarImageData, size: 40)
+                        if room.id == MeshManager.savedId { SavedAvatar(size: 40) } else {
+                            Avatar(name: mesh.profiles[user]?.display_name ?? room.title, tone: mesh.tone(user), photo: mesh.profiles[user]?.avatarImageData, size: 40)
+                        }
                         Text(mesh.profiles[user]?.display_name ?? room.title).foregroundColor(.ink)
                     }
                 }

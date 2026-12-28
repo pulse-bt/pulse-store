@@ -57,6 +57,9 @@ final class MeshManager: NSObject, ObservableObject {
     // Online chat state (see OnlineChat.swift)
     @Published var profiles: [String: RemoteUserProfile] = [:]
     @Published var typingUntil: [String: Date] = [:]
+    @Published var transfers: [String: Double] = [:] // message id: 0...1
+    @Published var notice: String?
+    var transferTasks: [String: Task<Void, Never>] = [:]
     var activeChatId: String?
     var outbox: [OutboxItem] = []
     var profileLoadedAt: [String: Date] = [:]
@@ -174,6 +177,7 @@ final class MeshManager: NSObject, ObservableObject {
         outbox = store?.outbox ?? []
         profiles = store?.profiles ?? [:]
         handledIds = Set(messagesByChat.values.joined().map(\.id))
+        ensureSaved()
     }
 
     /// Writes are batched. `now` skips the wait; `done` reports whether the file is on disk.
@@ -210,6 +214,16 @@ final class MeshManager: NSObject, ObservableObject {
             loadHistory()
         }
         onlineRelay.connect(username: clean)
+    }
+
+    /// The server knows which extra names lead to this account
+    func loadExtraNames() {
+        let me = myUsername
+        guard !me.isEmpty else { return }
+        onlineRelay.fetchUserProfile(username: me) { [weak self] profile in
+            guard let self = self, let profile = profile, self.myUsername == me else { return }
+            self.extraUsernames = profile.extra_usernames ?? []
+        }
     }
 
     func renameAccount(to username: String) {
@@ -341,6 +355,7 @@ final class MeshManager: NSObject, ObservableObject {
             }
             if filtered.count != list.count {
                 messagesByChat[chatId] = filtered
+                forget(list.filter { !filtered.contains($0) })
                 refreshPreview(chatId)
                 saveHistory()
             }
@@ -409,6 +424,7 @@ final class MeshManager: NSObject, ObservableObject {
     }
 
     func clearChat(chatId: String) {
+        forget(messagesByChat[chatId] ?? [])
         messagesByChat[chatId] = []
         if let idx = rooms.firstIndex(where: { $0.id == chatId }) {
             rooms[idx].lastMessageText = "Чат очищен"
@@ -446,14 +462,16 @@ final class MeshManager: NSObject, ObservableObject {
     }
 
     func deleteRoom(chatId: String) {
+        forget(messagesByChat[chatId] ?? [])
         rooms.removeAll { $0.id == chatId }
         messagesByChat.removeValue(forKey: chatId)
+        ensureSaved()
         saveHistory()
     }
 
     func sendVoice(_ clip: VoiceClip, in chatId: String, ttl: TTLOption? = nil, replyTo: ChatMessage? = nil) {
         let audioData = clip.data
-        if peerUsername(chatId) != nil {
+        if isRich(chatId) {
             var msg = onlineMessage(chatId, text: "Голосовое сообщение", audio: audioData, ttl: ttl)
             msg.duration = clip.duration
             msg.waveform = clip.waveform
@@ -507,7 +525,7 @@ final class MeshManager: NSObject, ObservableObject {
     func sendText(_ text: String, in chatId: String, ttl: TTLOption? = nil, replyTo: ChatMessage? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if peerUsername(chatId) != nil {
+        if isRich(chatId) {
             var msg = onlineMessage(chatId, text: trimmed, ttl: ttl)
             msg.replyToId = replyTo?.id
             msg.replyText = replyTo.map { String($0.text.prefix(120)) }
@@ -559,11 +577,13 @@ final class MeshManager: NSObject, ObservableObject {
         guard let store = try? JSONDecoder().decode(PersistedStore.self, from: data) else { return }
         self.rooms = store.rooms
         self.messagesByChat = store.messages
+        ensureSaved()
         handledIds.formUnion(store.messages.values.joined().map(\.id))
         saveHistory(now: true)
     }
 
     func clearAllHistory() {
+        forget(Array(messagesByChat.values.joined()))
         rooms.removeAll()
         messagesByChat.removeAll()
         saveHistory()
@@ -620,7 +640,7 @@ final class MeshManager: NSObject, ObservableObject {
 
     func sendPhoto(_ imageData: Data, in chatId: String, ttl: TTLOption? = nil) {
         let compressed = compressImage(imageData, forBLE: false)
-        if peerUsername(chatId) != nil {
+        if isRich(chatId) {
             let msg = onlineMessage(chatId, text: "Фото", image: compressed, ttl: ttl)
             appendMessage(msg)
             transmit(msg)

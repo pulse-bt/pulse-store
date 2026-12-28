@@ -92,6 +92,12 @@ struct ChatMessage: Identifiable, Hashable, Codable {
     var reactions: [String: String]? = nil
     var duration: Double? = nil
     var waveform: [Int]? = nil
+    var kind: String? = nil      // video, circle, file, sticker; nil for text, photos and voice
+    var file: MediaInfo? = nil
+    var preview: Data? = nil     // small JPEG
+    var sticker: Int? = nil
+    var ready: Bool? = nil       // mine: uploaded, theirs: downloaded
+    var lost: Bool? = nil        // the server no longer keeps the file
 }
 
 struct ChatRoom: Identifiable, Hashable, Codable {

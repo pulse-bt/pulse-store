@@ -59,7 +59,7 @@ struct PersonTone {
 
 extension MeshManager {
     func tone(_ username: String) -> PersonTone {
-        PersonTone(username: username, custom: profiles[username]?.color)
+        PersonTone(username: username, custom: username == MeshManager.savedId ? "#5a66b0" : profiles[username]?.color)
     }
     var myTone: PersonTone { PersonTone(username: myUsername, custom: myColor) }
 }
@@ -136,6 +136,14 @@ struct Avatar: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+struct SavedAvatar: View {
+    var size: CGFloat = 52
+    var body: some View {
+        Image(systemName: "bookmark.fill").font(.system(size: size * 0.4)).foregroundColor(.white)
+            .frame(width: size, height: size).background(Color.brandFill, in: Circle()).accessibilityHidden(true)
     }
 }
 
