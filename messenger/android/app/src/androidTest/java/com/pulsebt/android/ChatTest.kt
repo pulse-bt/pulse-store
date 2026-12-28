@@ -98,10 +98,10 @@ class ChatTest {
         // Screens
         fun show(chat: String?) = app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("chat", chat))
         show(bot)
-        Thread.sleep(5_000)
+        Thread.sleep(15_000)
         shot("chat")
         tap("Стикеры")
-        Thread.sleep(1_000)
+        Thread.sleep(4_000)
         shot("stickers")
         tap("Записать кружок")
         Thread.sleep(6_000)

@@ -576,7 +576,7 @@ private fun Bubble(
         ) {
             Box {
                 Column(
-                    Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(20.dp)).background(if (bare) Color.Transparent else if (msg.mine) tone.fill else soft.card)
+                    Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(if (bare) 4.dp else 20.dp)).background(if (bare) Color.Transparent else if (msg.mine) tone.fill else soft.card)
                         .combinedClickable(onClick = {
                             when (msg.kind) {
                                 "photo" -> onPhoto()
