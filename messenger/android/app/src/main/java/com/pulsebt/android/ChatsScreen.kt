@@ -102,9 +102,9 @@ fun ChatsScreen(store: ChatStore, onOpen: (String) -> Unit, onPerson: (String) -
                     val people = store.relay.searchResults.filter { it.username != store.username }
                     item(key = "people") { SectionTitle(if (people.isEmpty()) "Никого не нашли" else "Люди") }
                     items(people, key = { "person:" + it.username }) { person -> PersonRow(person) { onPerson(person.username) } }
-                } else if (rooms.isEmpty() && nearby.isEmpty()) {
+                } else if (rooms.none { it.user != ChatStore.SAVED } && nearby.isEmpty()) {
                     item(key = "empty") {
-                        Column(Modifier.fillMaxWidth().padding(top = 120.dp, start = 40.dp, end = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.fillMaxWidth().padding(top = 90.dp, start = 40.dp, end = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Здесь появятся чаты", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                             Text("Найди человека по @имени и напиши ему", Modifier.padding(top = 8.dp, bottom = 20.dp), color = soft.quiet, textAlign = TextAlign.Center)
                             Box(Modifier.widthIn(max = 240.dp)) { BigButton("Найти человека") { searching = true } }
@@ -150,8 +150,8 @@ fun ChatsScreen(store: ChatStore, onOpen: (String) -> Unit, onPerson: (String) -
     deleting?.let { user ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Удалить чат?") },
-            text = { Text("Переписка с ${store.name(user)} исчезнет с этого телефона.") },
+            title = { Text(if (user == ChatStore.SAVED) "Очистить «Избранное»?" else "Удалить чат?") },
+            text = { Text(if (user == ChatStore.SAVED) "Всё из «Избранного» исчезнет, копии нигде нет." else "Переписка с ${store.name(user)} исчезнет с этого телефона.") },
             confirmButton = { TextButton(onClick = { store.deleteRoom(user); deleting = null }) { Text("Удалить", color = soft.danger) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }
         )
@@ -180,7 +180,7 @@ private fun ChatRow(store: ChatStore, room: OnlineRoom, onOpen: () -> Unit, onDe
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Avatar(store.name(room.user), tone, person?.photo, online = person?.online == true)
+            ChatAvatar(store, room.user, online = person?.online == true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
@@ -190,7 +190,7 @@ private fun ChatRow(store: ChatStore, room: OnlineRoom, onOpen: () -> Unit, onDe
                     if (muted) Icon(Icons.Outlined.NotificationsOff, "Без звука", Modifier.size(14.dp), tint = soft.quiet)
                     Spacer(Modifier.weight(0.01f))
                     if (last != null) {
-                        if (last.mine) StatusMark(last.status, soft.quiet)
+                        if (last.mine && room.user != ChatStore.SAVED) StatusMark(last.status, soft.quiet)
                         Text(When.short(last.time), color = soft.quiet, fontSize = 13.sp)
                     }
                 }
@@ -199,7 +199,7 @@ private fun ChatRow(store: ChatStore, room: OnlineRoom, onOpen: () -> Unit, onDe
                     Text(
                         buildAnnotatedString {
                             if (!typing && room.draft.isNotEmpty()) withStyle(SpanStyle(color = soft.danger)) { append("Черновик: ") }
-                            append(if (typing) "печатает…" else room.draft.ifEmpty { last?.text ?: "Нет сообщений" })
+                            append(if (typing) "печатает…" else room.draft.ifEmpty { last?.text ?: if (room.user == ChatStore.SAVED) "Видишь только ты" else "Нет сообщений" })
                         },
                         Modifier.weight(1f), color = if (typing) tone.text() else soft.quiet, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
@@ -213,7 +213,7 @@ private fun ChatRow(store: ChatStore, room: OnlineRoom, onOpen: () -> Unit, onDe
         }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text(if (room.pinned) "Открепить" else "Закрепить") }, { menu = false; store.togglePin(room.user) }, leadingIcon = { Icon(Icons.Outlined.PushPin, null) })
-            DropdownMenuItem({ Text(if (muted) "Включить звук" else "Без звука") }, { menu = false; store.setMuted(room.user, !muted) }, leadingIcon = { Icon(Icons.Outlined.NotificationsOff, null) })
+            if (room.user != ChatStore.SAVED) DropdownMenuItem({ Text(if (muted) "Включить звук" else "Без звука") }, { menu = false; store.setMuted(room.user, !muted) }, leadingIcon = { Icon(Icons.Outlined.NotificationsOff, null) })
             DropdownMenuItem({ Text("Удалить", color = soft.danger) }, { menu = false; onDelete() }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = soft.danger) })
         }
     }

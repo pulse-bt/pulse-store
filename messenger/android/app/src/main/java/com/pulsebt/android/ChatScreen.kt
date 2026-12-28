@@ -3,10 +3,15 @@ package com.pulsebt.android
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
+import android.widget.MediaController
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,14 +36,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -46,6 +58,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -64,6 +77,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -76,13 +90,16 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.haze
@@ -90,6 +107,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
+
+/** Notes to self have no delivery marks */
+private val LocalSaved = compositionLocalOf { false }
 
 @Composable
 fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Unit, onBack: () -> Unit) {
@@ -109,6 +129,10 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
     var forwarding by remember { mutableStateOf<OnlineMessage?>(null) }
     var deleting by remember { mutableStateOf<OnlineMessage?>(null) }
     var photo by remember { mutableStateOf<OnlineMessage?>(null) }
+    var movie by remember { mutableStateOf<OnlineMessage?>(null) }
+    var circling by remember { mutableStateOf(false) }
+    var stickers by remember { mutableStateOf(false) }
+    val saved = user == ChatStore.SAVED
     var ttl by remember { mutableStateOf(TTLOption.OFF) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -142,6 +166,8 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
     }
     BackHandler {
         when {
+            movie != null -> movie = null
+            stickers -> stickers = false
             searching -> { searching = false; query = "" }
             else -> onBack()
         }
@@ -155,7 +181,43 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
         }
     }
 
-    CompositionLocalProvider(LocalHaze provides haze) {
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { store.sendVideo(user, uri, ttl.seconds, replyTo); replyTo = null }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { store.sendDocument(user, uri, ttl.seconds, replyTo); replyTo = null }
+    }
+    var shot by remember { mutableStateOf<Uri?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = shot
+        if (ok && uri != null) scope.launch { Pictures.forMessage(context, uri)?.let { store.sendPhoto(user, it, ttl.seconds) } }
+    }
+    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok ->
+        val uri = shot
+        if (ok && uri != null) { store.sendVideo(user, uri, ttl.seconds, replyTo); replyTo = null }
+    }
+    var wantsVideo by remember { mutableStateOf(false) }
+    fun shoot() {
+        val folder = File(context.cacheDir, "shots").apply { mkdirs() }
+        folder.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(folder, "${System.currentTimeMillis()}" + if (wantsVideo) ".mp4" else ".jpg"))
+        shot = uri
+        try {
+            if (wantsVideo) takeVideo.launch(uri) else takePhoto.launch(uri)
+        } catch (_: Exception) {
+            Toast.makeText(context, "На телефоне нет приложения камеры", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val cameraAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) shoot() else Toast.makeText(context, "Разреши Pulse доступ к камере", Toast.LENGTH_SHORT).show()
+    }
+    val camera = { video: Boolean ->
+        wantsVideo = video
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot()
+        else cameraAccess.launch(Manifest.permission.CAMERA)
+    }
+
+    CompositionLocalProvider(LocalHaze provides haze, LocalSaved provides saved) {
         Box(Modifier.fillMaxSize().imePadding()) {
             Box(
                 Modifier.fillMaxSize().haze(haze, HazeStyle(tint = soft.paper.copy(alpha = 0.62f)))
@@ -183,6 +245,11 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
                                 onForward = { forwarding = msg },
                                 onDelete = { deleting = msg },
                                 onPhoto = { photo = msg },
+                                onOpen = {
+                                    if (!store.isHere(msg)) store.download(user, msg.id)
+                                    else if (msg.kind == "video") { voice.stopPlaying(); movie = msg }
+                                    else openFile(context, store, msg)
+                                },
                                 onQuote = { id ->
                                     val at = shown.indexOfFirst { it.id == id }
                                     if (at >= 0) scope.launch { list.animateScrollToItem(at) }
@@ -192,7 +259,7 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
                     }
                 }
                 if (shown.isEmpty()) {
-                    Text(if (searching) "Ничего не нашлось" else "Напиши первое сообщение", Modifier.align(Alignment.Center), color = soft.quiet)
+                    Text(if (searching) "Ничего не нашлось" else if (saved) "Сохраняй сюда заметки, фото и файлы. Они остаются на этом телефоне" else "Напиши первое сообщение", Modifier.align(Alignment.Center).padding(horizontal = 40.dp), color = soft.quiet, textAlign = TextAlign.Center)
                 }
             }
 
@@ -201,14 +268,14 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tone.text(), onBack)
                     Row(
-                        Modifier.weight(1f).height(46.dp).glass(CircleShape, tone.text()).clickable(onClickLabel = "Профиль", onClick = onPerson).padding(start = 6.dp, end = 14.dp),
+                        Modifier.weight(1f).height(46.dp).glass(CircleShape, tone.text()).clickable(enabled = !saved, onClickLabel = "Профиль", onClick = onPerson).padding(start = 6.dp, end = 14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Avatar(store.name(user), tone, person?.photo, 34.dp)
+                        ChatAvatar(store, user, 34.dp)
                         Column {
                             val typing = store.typing.containsKey(user)
                             Text(store.name(user), fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val status = if (typing) "печатает…" else person?.status
+                            val status = if (typing) "печатает…" else if (saved) "видишь только ты" else person?.status
                             if (status != null) Text(status, color = if (typing) tone.text() else soft.quiet, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -243,22 +310,39 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
                         }, contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Close, "Отмена", Modifier.size(20.dp), tint = soft.quiet) }
                     }
                 }
+                if (store.preparing > 0) {
+                    Row(Modifier.height(38.dp).glass(CircleShape).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = tone.text())
+                        Text("Готовим к отправке…", fontSize = 13.sp)
+                    }
+                }
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!voice.recording) {
-                        AttachButton(tone, ttl, { ttl = it }) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        AttachButton(
+                            tone, ttl, { ttl = it },
+                            onPhoto = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            onVideo = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                            onFile = { filePicker.launch(arrayOf("*/*")) },
+                            onCamera = camera
+                        )
                         var lastTyping by remember { mutableLongStateOf(0L) }
                         GlassField(
                             text,
                             {
                                 text = it
                                 val now = System.currentTimeMillis()
-                                if (it.isNotBlank() && now - lastTyping > 3_000) {
+                                if (!saved && it.isNotBlank() && now - lastTyping > 3_000) {
                                     lastTyping = now
                                     store.relay.sendTyping(user)
                                 }
                             },
-                            if (ttl == TTLOption.OFF) "Сообщение" else "Исчезнет через ${ttl.label}", Modifier.weight(1f).focusRequester(focus), 6
-                        )
+                            if (ttl != TTLOption.OFF) "Исчезнет через ${ttl.label}" else if (saved) "Заметка" else "Сообщение", Modifier.weight(1f).focusRequester(focus), 6
+                        ) {
+                            if (text.isEmpty() && editing == null) {
+                                FieldButton(Icons.Outlined.EmojiEmotions, "Стикеры") { stickers = !stickers }
+                                FieldButton(Icons.Outlined.MotionPhotosOn, "Записать кружок") { stickers = false; voice.stopPlaying(); circling = true }
+                            }
+                        }
                     }
                     if (text.isNotBlank() && !voice.recording) {
                         FilledIcon(
@@ -278,10 +362,31 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
                         }
                     }
                 }
+                if (stickers && text.isEmpty()) {
+                    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Sticker.all.indices.chunked(3).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                row.forEach { index ->
+                                    StickerView(index, Modifier.size(92.dp).clip(RoundedCornerShape(22.dp)).clickable {
+                                        store.sendSticker(user, index, ttl.seconds, replyTo)
+                                        replyTo = null
+                                        stickers = false
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            movie?.let { MovieViewer(store.mediaFile(it.id)) { movie = null } }
         }
     }
 
+    if (circling) CircleRecorder(tone, { circling = false }) { file ->
+        circling = false
+        store.sendCircle(user, file, ttl.seconds, replyTo)
+        replyTo = null
+    }
     photo?.let { PhotoViewer(store.mediaFile(it.id)) { photo = null } }
     forwarding?.let { msg ->
         ModalBottomSheet(onDismissRequest = { forwarding = null }, containerColor = soft.paper) {
@@ -292,7 +397,7 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
                         Modifier.fillMaxWidth().clickable { store.forward(msg, room.user); forwarding = null }.padding(horizontal = 20.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Avatar(store.name(room.user), store.tone(room.user), store.people[room.user]?.photo, 42.dp)
+                        ChatAvatar(store, room.user, 42.dp)
                         Text(store.name(room.user), fontSize = 17.sp)
                     }
                 }
@@ -303,11 +408,11 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Удалить сообщение?") },
-            text = { if (msg.mine) Text("У собеседника оно тоже исчезнет, если выбрать «У обоих».") },
+            text = { if (msg.mine && !saved) Text("У собеседника оно тоже исчезнет, если выбрать «У обоих».") },
             confirmButton = {
                 Row {
                     TextButton(onClick = { store.delete(user, msg, false); deleting = null }) { Text("У меня", color = soft.danger) }
-                    if (msg.mine) TextButton(onClick = { store.delete(user, msg, true); deleting = null }) { Text("У обоих", color = soft.danger) }
+                    if (msg.mine && !saved) TextButton(onClick = { store.delete(user, msg, true); deleting = null }) { Text("У обоих", color = soft.danger) }
                 }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена") } }
@@ -316,26 +421,40 @@ fun ChatScreen(store: ChatStore, voice: Voice, user: String, onPerson: () -> Uni
 }
 
 @Composable
-private fun GlassField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier, maxLines: Int) {
+private fun GlassField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier, maxLines: Int, end: @Composable RowScope.() -> Unit = {}) {
     val soft = LocalSoft.current
     BasicTextField(
         value, onChange, modifier, maxLines = maxLines, singleLine = maxLines == 1, cursorBrush = SolidColor(soft.brand),
         textStyle = LocalTextStyle.current.copy(color = soft.ink, fontSize = 16.sp, lineHeight = 21.sp)
     ) { field ->
-        Box(Modifier.heightIn(min = 46.dp).glass(RoundedCornerShape(23.dp)).padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(hint, color = soft.quiet, fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1)
-            field()
+        Row(Modifier.heightIn(min = 46.dp).glass(RoundedCornerShape(23.dp)), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text(hint, color = soft.quiet, fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                field()
+            }
+            end()
         }
     }
 }
 
 @Composable
-private fun AttachButton(tone: Tone, ttl: TTLOption, onTtl: (TTLOption) -> Unit, onPhoto: () -> Unit) {
+private fun FieldButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, Modifier.size(22.dp), tint = LocalSoft.current.quiet)
+    }
+}
+
+@Composable
+private fun AttachButton(tone: Tone, ttl: TTLOption, onTtl: (TTLOption) -> Unit, onPhoto: () -> Unit, onVideo: () -> Unit, onFile: () -> Unit, onCamera: (video: Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         GlassIcon(if (ttl == TTLOption.OFF) Icons.Rounded.Add else Icons.Outlined.Timer, "Прикрепить", tone.text()) { open = true }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Фото") }, { open = false; onPhoto() }, leadingIcon = { Icon(Icons.Outlined.Photo, null) })
+            DropdownMenuItem({ Text("Видео") }, { open = false; onVideo() }, leadingIcon = { Icon(Icons.Outlined.Videocam, null) })
+            DropdownMenuItem({ Text("Файл") }, { open = false; onFile() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null) })
+            DropdownMenuItem({ Text("Снять фото") }, { open = false; onCamera(false) }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
+            DropdownMenuItem({ Text("Снять видео") }, { open = false; onCamera(true) }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
             Text("Самоуничтожение", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = LocalSoft.current.quiet, fontSize = 13.sp)
             TTLOption.entries.forEach { option ->
                 DropdownMenuItem({ Text(option.label) }, { open = false; onTtl(option) }, trailingIcon = { if (option == ttl) Icon(Icons.Rounded.Check, "Выбрано") })
@@ -422,12 +541,15 @@ private fun RowScope.Recorder(voice: Voice, tone: Tone, onClip: (VoiceClip) -> U
 @Composable
 private fun Bubble(
     store: ChatStore, voice: Voice, user: String, msg: OnlineMessage, tone: Tone,
-    onReply: () -> Unit, onEdit: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit, onPhoto: () -> Unit, onQuote: (String) -> Unit
+    onReply: () -> Unit, onEdit: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit, onPhoto: () -> Unit, onOpen: () -> Unit, onQuote: (String) -> Unit
 ) {
     val soft = LocalSoft.current
     val clipboard = LocalClipboardManager.current
     val main = if (msg.mine) Color.White else soft.ink
-    val quiet = if (msg.mine) Color.White.copy(alpha = 0.85f) else soft.quiet
+    val bare = msg.kind == "sticker" || msg.kind == "circle"
+    val context = LocalContext.current
+    var watching by remember(msg.id) { mutableStateOf(false) }
+    val quiet = if (msg.mine && !bare) Color.White.copy(alpha = 0.85f) else soft.quiet
     var menu by remember { mutableStateOf(false) }
     var pull by remember { mutableFloatStateOf(0f) }
     val reach = with(LocalDensity.current) { 64.dp.toPx() }
@@ -454,9 +576,15 @@ private fun Bubble(
         ) {
             Box {
                 Column(
-                    Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(20.dp)).background(if (msg.mine) tone.fill else soft.card)
-                        .combinedClickable(onClick = { if (msg.kind == "photo") onPhoto() }, onLongClick = { menu = true }, onLongClickLabel = "Действия с сообщением")
-                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                    Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(20.dp)).background(if (bare) Color.Transparent else if (msg.mine) tone.fill else soft.card)
+                        .combinedClickable(onClick = {
+                            when (msg.kind) {
+                                "photo" -> onPhoto()
+                                "video", "file" -> onOpen()
+                                "circle" -> if (store.isHere(msg)) { voice.stopPlaying(); watching = !watching } else store.download(user, msg.id)
+                            }
+                        }, onLongClick = { menu = true }, onLongClickLabel = "Действия с сообщением")
+                        .padding(horizontal = if (bare) 2.dp else 13.dp, vertical = if (bare) 2.dp else 9.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     msg.forwardedFrom?.let { Text("Переслано: $it", color = quiet, fontSize = 13.sp) }
@@ -478,6 +606,19 @@ private fun Bubble(
                             Footer(msg, quiet, Modifier.align(Alignment.End))
                         }
                         "voice" -> VoiceContent(store, voice, msg, tone, main, quiet)
+                        "sticker" -> {
+                            StickerView(msg.sticker, Modifier.size(136.dp))
+                            Footer(msg, quiet, Modifier.align(Alignment.End))
+                        }
+                        "circle" -> {
+                            CircleContent(store, msg, watching) { watching = false }
+                            Row(Modifier.width(200.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(if (msg.lost) "Больше не хранится" else clock(msg.duration.roundToInt()), color = quiet, fontSize = 12.sp, lineHeight = 15.sp)
+                                Footer(msg, quiet)
+                            }
+                        }
+                        "video" -> VideoContent(store, msg, quiet)
+                        "file" -> FileContent(store, msg, tone, main, quiet)
                         else -> TextWithFooter(msg, main, quiet)
                     }
                 }
@@ -492,7 +633,8 @@ private fun Bubble(
                         DropdownMenuItem({ Text("Скопировать") }, { menu = false; clipboard.setText(AnnotatedString(msg.text)) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
                         if (msg.mine && msg.status >= Status.SENT) DropdownMenuItem({ Text("Изменить") }, { menu = false; onEdit() }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
                     }
-                    if (msg.ttl == 0) DropdownMenuItem({ Text("Переслать") }, { menu = false; onForward() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Forward, null) })
+                    if (store.isHere(msg)) DropdownMenuItem({ Text("Поделиться") }, { menu = false; shareFile(context, store, msg) }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
+                    if (msg.ttl == 0 && (msg.info == null || store.isHere(msg))) DropdownMenuItem({ Text("Переслать") }, { menu = false; onForward() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Forward, null) })
                     DropdownMenuItem({ Text("Удалить", color = soft.danger) }, { menu = false; onDelete() }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = soft.danger) })
                 }
             }
@@ -526,7 +668,7 @@ private fun Footer(msg: OnlineMessage, color: Color, modifier: Modifier = Modifi
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (msg.ttl > 0) Icon(Icons.Outlined.Timer, "Исчезнет", Modifier.size(12.dp), tint = color)
         Text((if (msg.edited) "изменено " else "") + When.time(msg.time), color = color, fontSize = 12.sp, lineHeight = 15.sp)
-        if (msg.mine && msg.status != Status.FAILED) StatusMark(msg.status, color)
+        if (msg.mine && msg.status != Status.FAILED && !LocalSaved.current) StatusMark(msg.status, color)
     }
 }
 
@@ -571,6 +713,88 @@ private fun VoiceContent(store: ChatStore, voice: Voice, msg: OnlineMessage, ton
     }
 }
 
+private fun transferText(store: ChatStore, msg: OnlineMessage): String? =
+    if (msg.lost) "Больше не хранится" else store.transfers[msg.id]?.let { "${if (msg.mine && !msg.ready) "Отправляем" else "Скачиваем"}, ${(it * 100).toInt()}%" }
+
+@Composable
+private fun ColumnScope.VideoContent(store: ChatStore, msg: OnlineMessage, quiet: Color) {
+    val here = store.isHere(msg)
+    val picture = msg.preview?.let { Pictures.avatar(it) }
+    val ratio = msg.info?.let { if (it.w > 0 && it.h > 0) it.w.toFloat() / it.h else null } ?: 1f
+    Box(
+        Modifier.width(250.dp).height((250 / ratio).coerceIn(120f, 320f).dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.25f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (picture != null) Image(picture, "Видео", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        TransferMark(store.transfers[msg.id], here, msg.lost)
+        Text(
+            transferText(store, msg) ?: if (here) clock(msg.duration.roundToInt()) else msg.info?.sizeText ?: "",
+            Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
+            color = Color.White, fontSize = 12.sp, lineHeight = 15.sp
+        )
+    }
+    Footer(msg, quiet, Modifier.align(Alignment.End))
+}
+
+@Composable
+private fun ColumnScope.FileContent(store: ChatStore, msg: OnlineMessage, tone: Tone, main: Color, quiet: Color) {
+    val waits = !store.isHere(msg) && !msg.lost && msg.id !in store.transfers
+    Row(Modifier.widthIn(min = 190.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(44.dp).background(if (msg.mine) Color.White else tone.fill, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(if (waits) Icons.Rounded.ArrowDownward else Icons.AutoMirrored.Outlined.InsertDriveFile, null, Modifier.size(22.dp), tint = if (msg.mine) tone.fill else Color.White)
+        }
+        Column {
+            Text(msg.text, color = main, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(transferText(store, msg) ?: msg.info?.sizeText ?: "", color = quiet, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+    }
+    Footer(msg, quiet, Modifier.align(Alignment.End))
+}
+
+private fun fileIntent(context: Context, store: ChatStore, msg: OnlineMessage, action: String): Intent {
+    val name = msg.info?.safeName ?: "file"
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", store.mediaFile(msg.id), name)
+    val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    val intent = Intent(action).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return if (action == Intent.ACTION_VIEW) intent.setDataAndType(uri, type)
+    else intent.setType(type).putExtra(Intent.EXTRA_STREAM, uri).apply { clipData = android.content.ClipData.newRawUri(name, uri) }
+}
+
+private fun openFile(context: Context, store: ChatStore, msg: OnlineMessage) = try {
+    context.startActivity(fileIntent(context, store, msg, Intent.ACTION_VIEW))
+} catch (_: Exception) {
+    shareFile(context, store, msg) // nothing opens this type, so at least let it be saved elsewhere
+}
+
+private fun shareFile(context: Context, store: ChatStore, msg: OnlineMessage) = try {
+    context.startActivity(Intent.createChooser(fileIntent(context, store, msg, Intent.ACTION_SEND), null))
+} catch (_: Exception) {
+    Toast.makeText(context, "Не удалось открыть файл", Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+private fun MovieViewer(file: File, onClose: () -> Unit) {
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize().background(Color.Black).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
+        AndroidView({ ctx ->
+            VideoView(ctx).apply {
+                val controls = MediaController(ctx)
+                controls.setAnchorView(this)
+                setMediaController(controls)
+                setOnPreparedListener { start() }
+                setOnErrorListener { _, _, _ -> Toast.makeText(ctx, "Не удалось открыть видео", Toast.LENGTH_SHORT).show(); onClose(); true }
+                setVideoPath(file.path)
+            }
+        }, onRelease = { it.stopPlayback() })
+        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            GlassIcon(Icons.Rounded.Close, "Закрыть", onClick = onClose)
+            if (Build.VERSION.SDK_INT >= 29) GlassIcon(Icons.Outlined.Download, "Сохранить в галерею") {
+                Toast.makeText(context, if (saveMedia(context, file, true)) "Сохранено в галерею" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
 @Composable
 private fun PhotoViewer(file: File, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -597,20 +821,20 @@ private fun PhotoViewer(file: File, onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 GlassIcon(Icons.Rounded.Close, "Закрыть", onClick = onClose)
                 if (Build.VERSION.SDK_INT >= 29) GlassIcon(Icons.Outlined.Download, "Сохранить в галерею") {
-                    Toast.makeText(context, if (savePhoto(context, file)) "Сохранено в галерею" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, if (saveMedia(context, file, false)) "Сохранено в галерею" else "Не удалось сохранить", Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 }
 
-private fun savePhoto(context: Context, file: File): Boolean = try {
+private fun saveMedia(context: Context, file: File, video: Boolean): Boolean = try {
     val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, "pulse_${System.currentTimeMillis()}.jpg")
-        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Pulse")
+        put(MediaStore.MediaColumns.DISPLAY_NAME, "pulse_${System.currentTimeMillis()}" + if (video) ".mp4" else ".jpg")
+        put(MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else "image/jpeg")
+        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, if (video) "Movies/Pulse" else "Pictures/Pulse")
     }
-    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+    val uri = context.contentResolver.insert(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
     context.contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
     true
 } catch (_: Exception) {

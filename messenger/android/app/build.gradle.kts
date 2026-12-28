@@ -65,5 +65,14 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    val camera = "1.3.4"
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
+    implementation("androidx.camera:camera-video:$camera")
+    implementation("androidx.camera:camera-view:$camera")
+    val media3 = "1.4.1"
+    implementation("androidx.media3:media3-transformer:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
+    implementation("androidx.media3:media3-common:$media3")
     implementation("dev.chrisbanes.haze:haze:0.7.3")
 }

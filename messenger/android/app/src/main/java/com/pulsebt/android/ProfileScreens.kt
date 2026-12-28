@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -148,6 +151,8 @@ fun MyProfileScreen(store: ChatStore, theme: String, version: String, onTheme: (
             if (mesh.myBio.value.isNotBlank()) Text(mesh.myBio.value, textAlign = TextAlign.Center)
         }
         if (signedIn) CardGroup { CardRow("Изменить профиль и цвет", Icons.Outlined.Palette, onClick = { editing = true }) }
+        LaunchedEffect(signedIn) { if (signedIn) store.loadExtraNames() }
+        if (signedIn && store.extraNames.isNotEmpty()) ExtraNames(store.extraNames)
         CardGroup {
             var menu by remember { mutableStateOf(false) }
             val themes = listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная")
@@ -194,6 +199,43 @@ fun MyProfileScreen(store: ChatStore, theme: String, version: String, onTheme: (
             confirmButton = { TextButton(onClick = { leaving = false; store.signOut(); store.auth.logout() }) { Text("Выйти", color = soft.danger) } },
             dismissButton = { TextButton(onClick = { leaving = false }) { Text("Отмена") } }
         )
+    }
+}
+
+/** Only for accounts that own more than one name. A tap copies. */
+@Composable
+private fun ExtraNames(names: List<String>) {
+    val soft = LocalSoft.current
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    CardGroup {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 18.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(22.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Дополнительные юзы", fontSize = 16.sp)
+                Text("${names.size} шт. По каждому тебя могут найти", color = soft.quiet, fontSize = 13.sp)
+            }
+            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Свернуть" else "Показать", tint = soft.quiet)
+        }
+        if (open) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            names.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { name ->
+                        Box(
+                            Modifier.weight(1f).height(44.dp).clip(CircleShape).background(soft.brand.copy(alpha = 0.12f)).clickable(onClickLabel = "Скопировать") {
+                                clipboard.setText(AnnotatedString("@$name"))
+                                Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
+                            }, contentAlignment = Alignment.Center
+                        ) { Text("@$name", color = soft.brand, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
     }
 }
 

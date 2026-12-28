@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
@@ -132,6 +133,16 @@ fun rememberPhoto(file: File): ImageBitmap? {
         if (value == null) value = withContext(Dispatchers.IO) { Pictures.file(file) }
     }
     return picture
+}
+
+/** The face of a chat: a person, or the bookmark of the saved notes */
+@Composable
+fun ChatAvatar(store: ChatStore, user: String, size: Dp = 52.dp, online: Boolean = false) {
+    if (user == ChatStore.SAVED) {
+        Box(Modifier.size(size).background(BrandFill, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Bookmark, null, Modifier.size(size * 0.46f), tint = Color.White)
+        }
+    } else Avatar(store.name(user), store.tone(user), store.people[user]?.photo, size, online)
 }
 
 @Composable
