@@ -6,6 +6,7 @@ struct StoreApp: App {
     @Environment(\.scenePhase) private var scene
     @StateObject private var vault = Vault()
     @StateObject private var catalog = Catalog()
+    @State private var asked: Date? // the last time the versions were asked for
     @StateObject private var installer = Installer()
     @StateObject private var draft = CertificateDraft()
     @AppStorage("theme") private var theme = "system"
@@ -27,7 +28,13 @@ struct StoreApp: App {
                 }
         }
         .onChange(of: scene) { phase in
-            if phase == .active { installer.look() }
+            if phase == .active {
+                installer.look()
+                // The store can stay in memory for days, so every return asks again, but not more than once in five minutes
+                if let last = asked, Date().timeIntervalSince(last) < 300 { return }
+                if asked != nil { Task { await catalog.lookForUpdates(notify: false) } } // the first time is asked below, by the task of the window
+                asked = Date()
+            }
             if phase == .background {
                 let next = BGAppRefreshTaskRequest(identifier: Self.check)
                 next.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)

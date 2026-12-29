@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 class StoreApp : Application() {
@@ -47,6 +48,8 @@ class StoreApp : Application() {
 }
 
 class MainActivity : ComponentActivity() {
+    private var asked = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -56,13 +59,17 @@ class MainActivity : ComponentActivity() {
             StoreTheme(theme, accent) {
                 Root(theme, accent, { theme = it; Catalog.settings.edit().putString("theme", it).apply() }) { accent = it; Catalog.settings.edit().putLong("accent", it).apply() }
             }
-            LaunchedEffect(Unit) { CheckJob.lookForUpdates(this@MainActivity, false) }
         }
     }
 
     override fun onResume() {
         super.onResume()
         Installer.look()
+        // The store can stay in memory for days, so every return asks again, but not more than once in five minutes
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (asked != 0L && now - asked < 300_000) return
+        asked = now
+        lifecycleScope.launch { CheckJob.lookForUpdates(this@MainActivity, false) }
     }
 }
 

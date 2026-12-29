@@ -73,6 +73,27 @@ object Installer {
         return if (put != null && Release.core(put) == real) put else real
     }
 
+    /** Pulse can be put without the store. Its file then tells which release it is, a beta or the finished one */
+    suspend fun recognise(source: Source) {
+        val app = packageOf(source)?.let { info(it) } ?: return
+        val key = "seen." + source.id
+        if (Catalog.settings.getLong(key, 0) == app.lastUpdateTime || target != null) return
+        val path = app.applicationInfo?.sourceDir ?: return
+        val sum = withContext(Dispatchers.IO) {
+            try {
+                val hash = java.security.MessageDigest.getInstance("SHA-256")
+                File(path).inputStream().use { input ->
+                    val piece = ByteArray(65_536)
+                    while (true) { val got = input.read(piece); if (got < 0) break; hash.update(piece, 0, got) }
+                }
+                hash.digest().joinToString("") { "%02x".format(it) }
+            } catch (_: java.io.IOException) { null }
+        } ?: return
+        val release = Catalog.all(source).firstOrNull { it.sha256.equals(sum, true) } ?: return
+        Catalog.settings.edit().putString("installed." + source.id, release.version).putLong(key, app.lastUpdateTime).apply()
+        look()
+    }
+
     fun open(source: Source) {
         val start = packageOf(source)?.let(app.packageManager::getLaunchIntentForPackage) ?: return
         app.startActivity(start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -219,6 +240,7 @@ class CheckJob : JobService() {
 
         suspend fun lookForUpdates(context: Context, notify: Boolean) {
             Catalog.refresh()
+            Installer.recognise(Source.PULSE)
             for (source in listOf(Source.PULSE, Source.STORE)) {
                 val have = Installer.installed(source) ?: continue
                 val release = Catalog.latest(source)?.takeIf { Release.isNewer(it.version, have) } ?: continue

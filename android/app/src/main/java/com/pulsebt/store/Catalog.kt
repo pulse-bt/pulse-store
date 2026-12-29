@@ -129,6 +129,7 @@ object Catalog {
         if (key == "betas") betas = value
     }
 
+    fun all(source: Source) = releases[source.id].orEmpty()
     fun latest(source: Source) = releases[source.id]?.firstOrNull { !it.beta }
     /** Only while betas are switched on and nothing finished is newer */
     fun beta(source: Source): Release? {
